@@ -107,3 +107,29 @@ instalación de Google Cloud CLI.
 ```powershell
 go test ./...
 ```
+
+## Deploy
+
+Flujo de ramas: rama de feature → `main` (integración) → `production` (despliegue). Un push a
+`production` ejecuta [`.github/workflows/backend-deploy.yml`](.github/workflows/backend-deploy.yml):
+
+1. `go vet ./...` y `go test ./...`. Si fallan, no despliega.
+2. Se autentica en GCP con Workload Identity Federation (sin llaves JSON ni secrets).
+3. Construye la imagen ([`Dockerfile`](Dockerfile)), la etiqueta con el commit y `latest`, y la
+   sube a Artifact Registry (`us-central1-docker.pkg.dev/basket-bliss-515621/containers/basket-bliss-backend`).
+4. Despliega el servicio de Cloud Run `basket-bliss-backend` (`us-central1`) con la imagen del
+   commit y comprueba `GET /api/health`.
+
+El servicio corre con la cuenta `basket-bliss-backend@` (Firestore y roles de Firebase Auth) y
+recibe `GCP_PROJECT_ID` y `FIRESTORE_DATABASE_ID`; Cloud Run define `PORT`. Es público
+(`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend; la
+API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cloud Run>/docs`.
+
+- **Publicar**: `git push origin main:production`. Si el frontend depende del cambio, publica
+  primero el backend.
+- **Relanzar sin commits**: *Actions → Deploy to Cloud Run → Run workflow*, sobre `production`.
+- **Revertir**: `git revert <commit>` en `main` y `git push origin main:production`, o en la
+  consola de Cloud Run manda el tráfico a una revisión anterior.
+
+La configuración inicial de GCP para los dos repos (APIs, Artifact Registry, cuentas de servicio
+y Workload Identity) se hace una sola vez con [`scripts/setup-gcp.sh`](scripts/setup-gcp.sh).
