@@ -18,6 +18,11 @@ func Connect(ctx context.Context, projectID, databaseID string) (*firestore.Clie
 	return firestore.NewClientWithDatabase(ctx, projectID, databaseID)
 }
 
+// IsAlreadyExists indica si se intentó crear un documento que ya existe.
+func IsAlreadyExists(err error) bool {
+	return status.Code(err) == codes.AlreadyExists
+}
+
 // IsNotFound indica si un error de Firestore corresponde a un documento inexistente.
 func IsNotFound(err error) bool {
 	return status.Code(err) == codes.NotFound
