@@ -62,7 +62,7 @@ ensure_provider() {
   else
     gcloud iam workload-identity-pools providers create-oidc "$provider" \
       --workload-identity-pool "$POOL" --location global --project "$PROJECT_ID" \
-      --display-name "GitHub $repo" \
+      --display-name "GitHub ${repo#*/}" \
       --issuer-uri "https://token.actions.githubusercontent.com" \
       --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
       --attribute-condition "assertion.repository == '$repo' && assertion.ref == 'refs/heads/production'"
