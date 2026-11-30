@@ -9,6 +9,9 @@ import "cloud.google.com/go/firestore"
 //	merchants/{merchantId}/anchetas/{anchetaId}
 //	merchants/{merchantId}/customers/{customerId}
 //	merchants/{merchantId}/customers/{customerId}/orders/{orderId}
+//	invitations/{sha256 del token}
+//
+// Con Firebase Auth, merchantId es el uid del dueño y customerId es el uid del customer.
 
 func Merchants(db *firestore.Client) *firestore.CollectionRef {
 	return db.Collection("merchants")
@@ -28,4 +31,8 @@ func Customers(db *firestore.Client, merchantID string) *firestore.CollectionRef
 
 func Orders(db *firestore.Client, merchantID, customerID string) *firestore.CollectionRef {
 	return Customers(db, merchantID).Doc(customerID).Collection("orders")
+}
+
+func Invitations(db *firestore.Client) *firestore.CollectionRef {
+	return db.Collection("invitations")
 }

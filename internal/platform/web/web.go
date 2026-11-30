@@ -37,6 +37,10 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusNotFound
 		case apperr.KindConflict:
 			status = http.StatusConflict
+		case apperr.KindUnauthorized:
+			status = http.StatusUnauthorized
+		case apperr.KindForbidden:
+			status = http.StatusForbidden
 		}
 		JSON(w, status, map[string]string{"error": ae.Message})
 		return

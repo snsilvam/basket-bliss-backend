@@ -1,0 +1,498 @@
+openapi: 3.1.0
+info:
+  title: Basket Bliss API
+  version: 1.0.0
+  description: >-
+    API REST para administrar merchants, productos, anchetas, customers y órdenes.
+    Los precios se expresan en pesos enteros. Las órdenes se crean como
+    `pending_payment`; no hay pasarela de pagos y el inventario se descuenta al comprar.
+    Todos los endpoints salvo `/api/health` exigen un ID token de Firebase Auth en
+    `Authorization: Bearer <token>`; sin token válido responden 401.
+    El rol va en los custom claims del token (`role`: merchant | customer, `merchantId`).
+    Un merchant solo accede a su propio merchant; un customer solo ve las anchetas de su
+    tienda y sus propias órdenes. Cualquier otro acceso responde 403.
+servers:
+  - url: http://localhost:8080
+    description: Servidor local
+security:
+  - firebaseAuth: []
+tags:
+  - name: Health
+  - name: Session
+  - name: Merchants
+  - name: Products
+  - name: Anchetas
+  - name: Customers
+  - name: Invitations
+  - name: Orders
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Consultar estado de la API
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: La API está disponible.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+              example: { status: ok }
+  /api/me:
+    get:
+      tags: [Session]
+      summary: Ver el usuario de la sesión
+      description: Devuelve el usuario que identifica el ID token de Firebase, con sus claims.
+      operationId: getMe
+      responses:
+        '200':
+          description: Usuario autenticado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uid, email, claims]
+                properties:
+                  uid: { type: string }
+                  email: { type: string }
+                  role: { type: string, enum: ['', merchant, customer] }
+                  merchantId: { type: string }
+                  claims: { type: object, additionalProperties: true }
+              example: { uid: Xy12abc, email: ana@example.com, claims: { email_verified: true } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/merchants:
+    post:
+      tags: [Merchants]
+      summary: Registrar la tienda del usuario (onboarding)
+      operationId: createMerchant
+      description: >-
+        Crea el merchant con ID = uid del usuario y email de la sesión, y le asigna el rol
+        merchant en los custom claims. Si el usuario ya es merchant, devuelve su tienda.
+        El cliente debe refrescar el token (`getIdToken(true)`) para ver el rol nuevo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMerchant' }
+            example: { name: Flores y Regalos }
+      responses:
+        '201':
+          description: Merchant creado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+              example:
+                id: merchant123
+                name: Flores y Regalos
+                email: ventas@example.com
+                createdAt: '2026-11-27T16:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Merchants]
+      summary: Consultar un merchant
+      operationId: getMerchant
+      responses:
+        '200':
+          description: Merchant encontrado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/products:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    post:
+      tags: [Products]
+      summary: Registrar un producto
+      operationId: createProduct
+      description: Requiere que el merchant exista. El stock inicial puede ser cero.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProduct' }
+            example: { name: Taza decorativa, stock: 25 }
+      responses:
+        '201':
+          description: Producto creado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+              example:
+                id: product456
+                name: Taza decorativa
+                stock: 25
+                createdAt: '2026-11-27T16:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [Products]
+      summary: Listar productos de un merchant
+      operationId: listProducts
+      responses:
+        '200':
+          description: Productos ordenados por fecha de creación ascendente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/anchetas:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    post:
+      tags: [Anchetas]
+      summary: Registrar una ancheta
+      operationId: createAncheta
+      description: >-
+        Cada producto debe existir para el merchant, aparecer una sola vez y tener
+        cantidad mayor o igual a uno. El precio se expresa en pesos enteros.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAncheta' }
+            example:
+              name: Desayuno especial
+              description: Ancheta para compartir
+              price: 85000
+              items:
+                - { productId: product456, quantity: 2 }
+      responses:
+        '201':
+          description: Ancheta creada; incluye disponibilidad calculada con el stock actual.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ancheta' }
+              example:
+                id: ancheta789
+                name: Desayuno especial
+                description: Ancheta para compartir
+                price: 85000
+                items:
+                  - { productId: product456, productName: Taza decorativa, quantity: 2 }
+                createdAt: '2026-11-27T16:00:00Z'
+                available: 12
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [Anchetas]
+      summary: Listar anchetas y disponibilidad
+      operationId: listAnchetas
+      description: '`available` es el máximo de unidades armables según el stock actual de sus productos.'
+      responses:
+        '200':
+          description: Anchetas ordenadas por fecha de creación ascendente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Ancheta' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/customers:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Customers]
+      summary: Listar customers de un merchant
+      operationId: listCustomers
+      description: Los customers se crean al aceptar una invitación; su ID es el uid de Firebase.
+      responses:
+        '200':
+          description: Customers ordenados por fecha de creación ascendente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Customer' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    post:
+      tags: [Invitations]
+      summary: Crear una invitación para un customer
+      operationId: createInvitation
+      description: >-
+        Genera un token de un solo uso que vence en 7 días. En Firestore solo se guarda su
+        hash. El front arma el enlace `/c/invitacion/{token}` para enviarlo al customer.
+      responses:
+        '201':
+          description: Invitación creada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string }
+                  expiresAt: { type: string, format: date-time }
+              example: { token: 3q2-7wAbCdEfGhIjKlMnOpQrStUvWxYz, expiresAt: '2026-12-07T16:00:00Z' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/invitations/{token}/accept:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: Token de la invitación.
+        schema: { type: string, minLength: 1 }
+    post:
+      tags: [Invitations]
+      summary: Aceptar una invitación
+      operationId: acceptInvitation
+      description: >-
+        Crea el customer (ID = uid, email de la sesión) en el merchant de la invitación, marca
+        la invitación como usada y asigna el rol customer en los custom claims. Si el mismo
+        usuario reintenta, responde igual sin error. Una cuenta de merchant no puede aceptar.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+            example: { name: Ana Pérez }
+      responses:
+        '200':
+          description: Invitación aceptada.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [merchantId, customerId]
+                properties:
+                  merchantId: { type: string }
+                  customerId: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: La invitación ya fue usada o la cuenta ya pertenece a otra tienda.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: esta invitación ya fue usada }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/customers/{customerId}/orders:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/CustomerId'
+    post:
+      tags: [Orders]
+      summary: Comprar una ancheta
+      operationId: createOrder
+      description: >-
+        Verifica y descuenta el stock dentro de una transacción de Firestore. La
+        orden queda en `pending_payment`; el pago no se procesa en esta versión.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrder' }
+            example: { anchetaId: ancheta789, quantity: 1 }
+      responses:
+        '201':
+          description: Compra creada y stock descontado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              example:
+                id: orderabc
+                customerId: customer321
+                anchetaId: ancheta789
+                anchetaName: Desayuno especial
+                quantity: 1
+                unitPrice: 85000
+                total: 85000
+                status: pending_payment
+                createdAt: '2026-11-27T16:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [Orders]
+      summary: Listar órdenes de un customer
+      operationId: listOrders
+      responses:
+        '200':
+          description: Órdenes ordenadas por fecha de creación descendente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  securitySchemes:
+    firebaseAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: ID token de Firebase Auth (en el front, `auth.currentUser.getIdToken()`).
+  parameters:
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      description: ID del merchant en Firestore.
+      schema: { type: string, minLength: 1 }
+      example: merchant123
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      description: ID del customer en Firestore.
+      schema: { type: string, minLength: 1 }
+      example: customer321
+  responses:
+    Unauthorized:
+      description: Falta el ID token de Firebase o no es válido.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: debes iniciar sesión }
+    Forbidden:
+      description: El rol del usuario no permite esta acción o el recurso es de otro merchant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: no tienes acceso a este merchant }
+    BadRequest:
+      description: Solicitud inválida, JSON mal formado o datos que no pasan validación.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: el nombre es obligatorio }
+    NotFound:
+      description: El merchant, customer o ancheta indicado no existe.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: el merchant "merchant123" no existe }
+    Conflict:
+      description: Conflicto de inventario al realizar una compra.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: no hay stock suficiente }
+    InternalError:
+      description: Error interno del servidor o de Firestore.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: error interno del servidor }
+  schemas:
+    CreateMerchant:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, description: Nombre no vacío. El email sale de la sesión. }
+    Merchant:
+      type: object
+      required: [id, name, email, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        createdAt: { type: string, format: date-time }
+    CreateProduct:
+      type: object
+      required: [name, stock]
+      properties:
+        name: { type: string, minLength: 1 }
+        stock: { type: integer, minimum: 0 }
+    Product:
+      type: object
+      required: [id, name, stock, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        stock: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+    CreateAncheta:
+      type: object
+      required: [name, price, items]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        price: { type: integer, format: int64, minimum: 1, description: Precio en pesos enteros. }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AnchetaItemInput' }
+    AnchetaItemInput:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: string, minLength: 1 }
+        quantity: { type: integer, minimum: 1 }
+    Ancheta:
+      type: object
+      required: [id, name, description, price, items, createdAt, available]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        price: { type: integer, format: int64, description: Precio en pesos enteros. }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AnchetaItem' }
+        createdAt: { type: string, format: date-time }
+        available: { type: integer, minimum: 0, description: Unidades armables con el stock actual. }
+    AnchetaItem:
+      type: object
+      required: [productId, productName, quantity]
+      properties:
+        productId: { type: string }
+        productName: { type: string }
+        quantity: { type: integer, minimum: 1 }
+    Customer:
+      type: object
+      required: [id, name, email, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        createdAt: { type: string, format: date-time }
+    CreateOrder:
+      type: object
+      required: [anchetaId, quantity]
+      properties:
+        anchetaId: { type: string, minLength: 1 }
+        quantity: { type: integer, minimum: 1, maximum: 100 }
+    Order:
+      type: object
+      required: [id, customerId, anchetaId, anchetaName, quantity, unitPrice, total, status, createdAt]
+      properties:
+        id: { type: string }
+        customerId: { type: string }
+        anchetaId: { type: string }
+        anchetaName: { type: string }
+        quantity: { type: integer }
+        unitPrice: { type: integer, format: int64, description: Precio unitario en pesos enteros. }
+        total: { type: integer, format: int64, description: Total en pesos enteros. }
+        status: { type: string, const: pending_payment }
+        createdAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }

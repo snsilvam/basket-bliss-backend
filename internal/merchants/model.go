@@ -9,7 +9,7 @@ type Merchant struct {
 	CreatedAt time.Time `json:"createdAt" firestore:"createdAt"`
 }
 
+// CreateInput es el registro del merchant. El email sale de la sesión de Firebase.
 type CreateInput struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	Name string `json:"name"`
 }

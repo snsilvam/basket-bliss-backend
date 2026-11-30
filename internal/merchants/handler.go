@@ -3,6 +3,8 @@ package merchants
 import (
 	"net/http"
 
+	"basket-bliss-backend/internal/platform/apperr"
+	"basket-bliss-backend/internal/platform/authn"
 	"basket-bliss-backend/internal/platform/web"
 )
 
@@ -16,7 +18,6 @@ func NewHandler(svc *Service) *Handler {
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/merchants", h.create)
-	mux.HandleFunc("GET /api/merchants", h.list)
 	mux.HandleFunc("GET /api/merchants/{merchantId}", h.get)
 }
 
@@ -26,21 +27,17 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		web.Error(w, r, err)
 		return
 	}
-	m, err := h.svc.Create(r.Context(), in)
+	u, ok := authn.UserFrom(r.Context())
+	if !ok {
+		web.Error(w, r, apperr.Unauthorized("debes iniciar sesión"))
+		return
+	}
+	m, err := h.svc.Onboard(r.Context(), u, in)
 	if err != nil {
 		web.Error(w, r, err)
 		return
 	}
 	web.JSON(w, http.StatusCreated, m)
-}
-
-func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	list, err := h.svc.List(r.Context())
-	if err != nil {
-		web.Error(w, r, err)
-		return
-	}
-	web.JSON(w, http.StatusOK, list)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {

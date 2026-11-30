@@ -1,0 +1,8 @@
+# Nada de esto hace falta para compilar, y .env tiene la configuración local.
+.git
+.github
+.codex
+.env
+*.exe
+/api
+package-lock.json

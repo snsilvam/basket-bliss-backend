@@ -17,12 +17,16 @@ func NewRepository(db *firestore.Client) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) Create(ctx context.Context, m Merchant) (Merchant, error) {
-	ref := database.Merchants(r.db).NewDoc()
-	if _, err := ref.Create(ctx, m); err != nil {
+// CreateOrGet crea el merchant con el ID dado; si ya existe, devuelve el existente.
+func (r *Repository) CreateOrGet(ctx context.Context, id string, m Merchant) (Merchant, error) {
+	_, err := database.Merchants(r.db).Doc(id).Create(ctx, m)
+	if database.IsAlreadyExists(err) {
+		return r.Get(ctx, id)
+	}
+	if err != nil {
 		return Merchant{}, err
 	}
-	m.ID = ref.ID
+	m.ID = id
 	return m, nil
 }
 
@@ -40,21 +44,4 @@ func (r *Repository) Get(ctx context.Context, id string) (Merchant, error) {
 	}
 	m.ID = snap.Ref.ID
 	return m, nil
-}
-
-func (r *Repository) List(ctx context.Context) ([]Merchant, error) {
-	docs, err := database.Merchants(r.db).OrderBy("createdAt", firestore.Asc).Documents(ctx).GetAll()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Merchant, 0, len(docs))
-	for _, d := range docs {
-		var m Merchant
-		if err := d.DataTo(&m); err != nil {
-			return nil, err
-		}
-		m.ID = d.Ref.ID
-		out = append(out, m)
-	}
-	return out, nil
 }

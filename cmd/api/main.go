@@ -12,10 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"basket-bliss-backend/docs"
 	"basket-bliss-backend/internal/anchetas"
 	"basket-bliss-backend/internal/customers"
+	"basket-bliss-backend/internal/invitations"
 	"basket-bliss-backend/internal/merchants"
 	"basket-bliss-backend/internal/orders"
+	"basket-bliss-backend/internal/platform/authn"
 	"basket-bliss-backend/internal/platform/config"
 	"basket-bliss-backend/internal/platform/database"
 	"basket-bliss-backend/internal/platform/web"
@@ -33,6 +36,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := config.LoadDotEnv(".env"); err != nil {
+		return fmt.Errorf("cargando configuración local: %w", err)
+	}
 	cfg := config.Load()
 
 	db, err := database.Connect(ctx, cfg.ProjectID, cfg.DatabaseID)
@@ -41,21 +47,51 @@ func run() error {
 	}
 	defer db.Close()
 
-	merchantSvc := merchants.NewService(merchants.NewRepository(db))
+	firebaseAuth, err := authn.NewFirebase(ctx, cfg.FirebaseProjectID)
+	if err != nil {
+		return err
+	}
+
+	roles := authn.NewRoles(firebaseAuth)
+	merchantSvc := merchants.NewService(merchants.NewRepository(db), roles)
 	productSvc := products.NewService(products.NewRepository(db), merchantSvc)
 	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc)
-	customerSvc := customers.NewService(customers.NewRepository(db), merchantSvc)
+	customerSvc := customers.NewService(customers.NewRepository(db))
+	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
 	orderSvc := orders.NewService(orders.NewRepository(db))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	merchants.NewHandler(merchantSvc).Register(mux)
-	products.NewHandler(productSvc).Register(mux)
-	anchetas.NewHandler(anchetaSvc).Register(mux)
-	customers.NewHandler(customerSvc).Register(mux)
-	orders.NewHandler(orderSvc).Register(mux)
+	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /docs/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(swaggerUIHTML))
+	})
+	mux.HandleFunc("GET /docs/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+		spec, err := docs.OpenAPI.ReadFile("openapi.yaml")
+		if err != nil {
+			http.Error(w, "no se pudo leer la especificación OpenAPI", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(spec)
+	})
+
+	// Todo /api/ (salvo /api/health) exige sesión de Firebase (Require) y pasa por la
+	// política de acceso por rol (Authorize, en internal/platform/authn/policy.go).
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/me", authn.Me)
+	merchants.NewHandler(merchantSvc).Register(api)
+	products.NewHandler(productSvc).Register(api)
+	anchetas.NewHandler(anchetaSvc).Register(api)
+	customers.NewHandler(customerSvc).Register(api)
+	orders.NewHandler(orderSvc).Register(api)
+	invitations.NewHandler(invitationSvc).Register(api)
+	mux.Handle("/api/", authn.Require(firebaseAuth, authn.Authorize(api)))
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
@@ -69,6 +105,7 @@ func run() error {
 			"addr", cfg.Addr(),
 			"project", cfg.ProjectID,
 			"database", cfg.DatabaseID,
+			"firebaseProject", cfg.FirebaseProjectID,
 			"emulator", os.Getenv("FIRESTORE_EMULATOR_HOST"))
 		errCh <- srv.ListenAndServe()
 	}()
@@ -87,3 +124,24 @@ func run() error {
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
 }
+
+const swaggerUIHTML = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Basket Bliss API — Swagger UI</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = () => SwaggerUIBundle({
+      url: "/docs/openapi.yaml",
+      dom_id: "#swagger-ui",
+      deepLinking: true
+    });
+  </script>
+</body>
+</html>`

@@ -9,6 +9,8 @@ const (
 	KindInvalid  Kind = iota + 1 // 400
 	KindNotFound                 // 404
 	KindConflict                 // 409
+	KindUnauthorized             // 401
+	KindForbidden                // 403
 )
 
 type Error struct {
@@ -28,4 +30,12 @@ func NotFound(format string, args ...any) error {
 
 func Conflict(format string, args ...any) error {
 	return &Error{Kind: KindConflict, Message: fmt.Sprintf(format, args...)}
+}
+
+func Unauthorized(format string, args ...any) error {
+	return &Error{Kind: KindUnauthorized, Message: fmt.Sprintf(format, args...)}
+}
+
+func Forbidden(format string, args ...any) error {
+	return &Error{Kind: KindForbidden, Message: fmt.Sprintf(format, args...)}
 }

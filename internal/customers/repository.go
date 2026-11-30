@@ -16,15 +16,6 @@ func NewRepository(db *firestore.Client) *Repository {
 	return &Repository{db: db}
 }
 
-func (r *Repository) Create(ctx context.Context, merchantID string, c Customer) (Customer, error) {
-	ref := database.Customers(r.db, merchantID).NewDoc()
-	if _, err := ref.Create(ctx, c); err != nil {
-		return Customer{}, err
-	}
-	c.ID = ref.ID
-	return c, nil
-}
-
 func (r *Repository) List(ctx context.Context, merchantID string) ([]Customer, error) {
 	docs, err := database.Customers(r.db, merchantID).OrderBy("createdAt", firestore.Asc).Documents(ctx).GetAll()
 	if err != nil {

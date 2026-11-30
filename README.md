@@ -2,15 +2,29 @@
 
 API REST para los flujos v1 de la arquitectura:
 
-| # | Flujo | Endpoint |
-|---|---|---|
-| 1 | Registrar el merchant (onboarding) | `POST /api/merchants` · `GET /api/merchants` |
-| 2 | Registrar ancheta (y sus productos) | `POST /api/merchants/{merchantId}/products` · `POST /api/merchants/{merchantId}/anchetas` |
-| 3 | Registrar customer | `POST /api/merchants/{merchantId}/customers` |
-| 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available`) |
-| 5 | Comprar ancheta | `POST /api/merchants/{merchantId}/customers/{customerId}/orders` |
+| # | Flujo | Endpoint | Quién |
+|---|---|---|---|
+| 1 | Registrar la tienda (onboarding) | `POST /api/merchants` · `GET /api/merchants/{merchantId}` | usuario sin rol → queda merchant |
+| 2 | Registrar ancheta (y sus productos) | `POST /api/merchants/{merchantId}/products` · `POST /api/merchants/{merchantId}/anchetas` | merchant |
+| 3 | Invitar customer | `POST /api/merchants/{merchantId}/invitations` · `POST /api/invitations/{token}/accept` | merchant invita · usuario acepta → queda customer |
+| 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available`) | merchant y sus customers |
+| 5 | Comprar ancheta | `POST /api/merchants/{merchantId}/customers/{customerId}/orders` | el propio customer |
 
-También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders` y `GET /api/health`.
+También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders`,
+`GET /api/me` (usuario y rol de la sesión) y `GET /api/health`.
+
+**Autenticación y roles:** todo `/api/` salvo `/api/health` exige un ID token de Firebase Auth en
+`Authorization: Bearer <token>` (el front lo envía solo). El backend lo verifica con el
+Firebase Admin SDK usando las mismas credenciales ADC; el project ID por defecto es
+`GCP_PROJECT_ID` (se cambia con `FIREBASE_PROJECT_ID`).
+
+El rol vive en los custom claims del token (`role`, `merchantId`) y solo lo asigna el backend:
+al registrar la tienda (merchant, con `merchantId` = uid) o al aceptar una invitación (customer).
+La política de acceso está en un solo lugar, `internal/platform/authn/policy.go`: cada merchant
+solo ve lo suyo y cada customer solo las anchetas de su tienda y sus propias órdenes (403 si no).
+
+Las invitaciones son de un solo uso y vencen en 7 días; en Firestore solo se guarda el hash
+del token (`invitations/{sha256}`). En Swagger UI, usa **Authorize** y pega un token para probar.
 
 Sin pasarela de pagos: la orden queda en `pending_payment` y el stock ya descontado.
 
@@ -24,14 +38,23 @@ internal/
   merchants/             handler.go · service.go · repository.go · model.go
   products/
   anchetas/
-  customers/
+  customers/             se crean al aceptar una invitación (ID = uid)
+  invitations/           invitación de un solo uso; aceptar es una transacción de Firestore
   orders/                la compra es una transacción de Firestore
   platform/
     config/              variables de entorno
     database/            cliente Firestore + rutas de colecciones
-    apperr/              errores de negocio (400/404/409)
+    apperr/              errores de negocio (400/401/404/409)
+    authn/               ID token de Firebase, roles (custom claims) y política de acceso
     web/                 JSON, errores HTTP, log de peticiones
 ```
+
+La especificación OpenAPI 3.1 de todos los endpoints, con esquemas y ejemplos, está en
+[`docs/openapi.yaml`](docs/openapi.yaml).
+
+Con la API levantada, abre [http://localhost:8080/docs](http://localhost:8080/docs) para verla
+en Swagger UI. La interfaz carga sus recursos desde un CDN, por lo que el navegador necesita
+acceso a internet.
 
 Modelo en Firestore:
 
@@ -47,27 +70,32 @@ merchants/{merchantId}
 `cantidad × unidades` del stock de cada producto dentro de una transacción, así que dos compras
 simultáneas no pueden vender el mismo stock.
 
-## Ejecutar
+## Ejecutar en local
 
-Requiere Go 1.26 (si tienes uno anterior, `go` descarga la toolchain solo).
+Requiere Go 1.26 (si tienes uno anterior, `go` descarga la toolchain solo), Google Cloud CLI,
+acceso al proyecto de GCP y una base de datos de Firestore habilitada. La API local se conecta
+directamente a Firestore en GCP mediante Application Default Credentials (ADC).
 
-Contra Firestore en GCP (usa Application Default Credentials):
+Primero copia la plantilla y revisa los valores para que coincidan con tu proyecto de GCP:
 
 ```powershell
-gcloud auth application-default login
-$env:GCP_PROJECT_ID = "basket-bliss-515621"
-$env:FIRESTORE_DATABASE_ID = "basket-bliss-database"
+Copy-Item .env.example .env
+```
+
+Luego autentícate una vez con ADC e inicia la API:
+
+```powershell
+gcloud.cmd auth application-default login
 go run ./cmd/api
 ```
 
-Contra el emulador local:
+La aplicación carga automáticamente `.env` desde la raíz del repo. Copia `.env.example` a
+`.env` y coloca allí el ID del proyecto y de la base de datos. El archivo `.env` está ignorado
+por Git. Las variables ya definidas en el proceso tienen prioridad sobre las del archivo.
 
-```powershell
-gcloud emulators firestore start --host-port=localhost:8081   # en otra terminal
-$env:FIRESTORE_EMULATOR_HOST = "localhost:8081"
-$env:GCP_PROJECT_ID = "demo-basket-bliss"
-go run ./cmd/api
-```
+`gcloud.cmd` evita el bloqueo de ejecución de scripts de PowerShell cuando `gcloud` intenta
+invocar `gcloud.ps1`. Si no se encuentra en el PATH, ejecuta el `.cmd` usando la ruta de
+instalación de Google Cloud CLI.
 
 | Variable | Default | |
 |---|---|---|
@@ -75,8 +103,33 @@ go run ./cmd/api
 | `HOST` | (todas las interfaces) | `127.0.0.1` en local evita el aviso del firewall de Windows |
 | `GCP_PROJECT_ID` | se detecta de las credenciales | |
 | `FIRESTORE_DATABASE_ID` | `(default)` | |
-| `FIRESTORE_EMULATOR_HOST` | — | si está definida, se usa el emulador |
 
 ```powershell
 go test ./...
 ```
+
+## Deploy
+
+Flujo de ramas: rama de feature → `main` (integración) → `production` (despliegue). Un push a
+`production` ejecuta [`.github/workflows/backend-deploy.yml`](.github/workflows/backend-deploy.yml):
+
+1. `go vet ./...` y `go test ./...`. Si fallan, no despliega.
+2. Se autentica en GCP con Workload Identity Federation (sin llaves JSON ni secrets).
+3. Construye la imagen ([`Dockerfile`](Dockerfile)), la etiqueta con el commit y `latest`, y la
+   sube a Artifact Registry (`us-central1-docker.pkg.dev/basket-bliss-515621/containers/basket-bliss-backend`).
+4. Despliega el servicio de Cloud Run `basket-bliss-backend` (`us-central1`) con la imagen del
+   commit y comprueba `GET /api/health`.
+
+El servicio corre con la cuenta `basket-bliss-backend@` (Firestore y roles de Firebase Auth) y
+recibe `GCP_PROJECT_ID` y `FIRESTORE_DATABASE_ID`; Cloud Run define `PORT`. Es público
+(`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend; la
+API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cloud Run>/docs`.
+
+- **Publicar**: `git push origin main:production`. Si el frontend depende del cambio, publica
+  primero el backend.
+- **Relanzar sin commits**: *Actions → Deploy to Cloud Run → Run workflow*, sobre `production`.
+- **Revertir**: `git revert <commit>` en `main` y `git push origin main:production`, o en la
+  consola de Cloud Run manda el tráfico a una revisión anterior.
+
+La configuración inicial de GCP para los dos repos (APIs, Artifact Registry, cuentas de servicio
+y Workload Identity) se hace una sola vez con [`scripts/setup-gcp.sh`](scripts/setup-gcp.sh).
