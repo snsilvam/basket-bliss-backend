@@ -485,16 +485,18 @@ components:
         createdAt: { type: string, format: date-time }
     CreateProduct:
       type: object
-      required: [name, stock]
+      required: [name, price, stock]
       properties:
         name: { type: string, minLength: 1 }
+        price: { type: integer, format: int64, minimum: 1, description: Pesos colombianos, sin decimales }
         stock: { type: integer, minimum: 0 }
     Product:
       type: object
-      required: [id, name, stock, createdAt]
+      required: [id, name, price, stock, createdAt]
       properties:
         id: { type: string }
         name: { type: string }
+        price: { type: integer, format: int64, description: Pesos colombianos, sin decimales. 0 en productos creados antes de tener precio }
         stock: { type: integer, minimum: 0 }
         createdAt: { type: string, format: date-time }
     CreateAncheta:

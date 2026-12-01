@@ -7,11 +7,13 @@ import "time"
 type Product struct {
 	ID        string    `json:"id" firestore:"-"`
 	Name      string    `json:"name" firestore:"name"`
+	Price     int64     `json:"price" firestore:"price"` // en pesos, sin decimales
 	Stock     int       `json:"stock" firestore:"stock"`
 	CreatedAt time.Time `json:"createdAt" firestore:"createdAt"`
 }
 
 type CreateInput struct {
 	Name  string `json:"name"`
+	Price int64  `json:"price"`
 	Stock int    `json:"stock"`
 }
