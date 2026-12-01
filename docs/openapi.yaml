@@ -190,6 +190,7 @@ paths:
                   - { productId: product456, productName: Taza decorativa, quantity: 2 }
                 createdAt: '2026-11-27T16:00:00Z'
                 available: 12
+                images: []
         '400': { $ref: '#/components/responses/BadRequest' }
         '500': { $ref: '#/components/responses/InternalError' }
     get:
@@ -205,6 +206,55 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Ancheta' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/anchetas/{anchetaId}/images:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/AnchetaId'
+    post:
+      tags: [Anchetas]
+      summary: Subir una foto de la ancheta
+      operationId: addAnchetaImage
+      description: >-
+        Solo el merchant dueño. JPG, PNG o WebP de hasta 5 MB, máximo 6 fotos por ancheta.
+        El tipo se detecta por el contenido del archivo. La foto queda en Cloud Storage con
+        lectura pública y su URL aparece en `images` al listar anchetas.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '201':
+          description: Foto subida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnchetaImage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/anchetas/{anchetaId}/images/{imageId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/AnchetaId'
+      - name: imageId
+        in: path
+        required: true
+        description: ID de la foto (campo `id` de `images`).
+        schema: { type: string, minLength: 1 }
+        example: 7QKXN3M2ZB4JHGTW5YR6VCPD.jpg
+    delete:
+      tags: [Anchetas]
+      summary: Borrar una foto de la ancheta
+      operationId: removeAnchetaImage
+      description: Solo el merchant dueño. Quita la foto de la ancheta y borra el archivo.
+      responses:
+        '204': { description: Foto borrada. }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
   /api/merchants/{merchantId}/customers:
     parameters:
@@ -418,6 +468,13 @@ components:
       description: ID del merchant en Firestore.
       schema: { type: string, minLength: 1 }
       example: merchant123
+    AnchetaId:
+      name: anchetaId
+      in: path
+      required: true
+      description: ID de la ancheta en Firestore.
+      schema: { type: string, minLength: 1 }
+      example: ancheta789
     CustomerId:
       name: customerId
       in: path
@@ -518,7 +575,7 @@ components:
         quantity: { type: integer, minimum: 1 }
     Ancheta:
       type: object
-      required: [id, name, description, price, items, createdAt, available]
+      required: [id, name, description, price, items, createdAt, available, images]
       properties:
         id: { type: string }
         name: { type: string }
@@ -529,6 +586,16 @@ components:
           items: { $ref: '#/components/schemas/AnchetaItem' }
         createdAt: { type: string, format: date-time }
         available: { type: integer, minimum: 0, description: Unidades armables con el stock actual. }
+        images:
+          type: array
+          description: Fotos en orden de subida; la primera es la portada.
+          items: { $ref: '#/components/schemas/AnchetaImage' }
+    AnchetaImage:
+      type: object
+      required: [id, url]
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri, description: URL pública en Cloud Storage. }
     AnchetaItem:
       type: object
       required: [productId, productName, quantity]

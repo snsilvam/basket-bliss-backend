@@ -131,6 +131,8 @@ instalación de Google Cloud CLI.
 | `HOST` | (todas las interfaces) | `127.0.0.1` en local evita el aviso del firewall de Windows |
 | `GCP_PROJECT_ID` | se detecta de las credenciales | |
 | `FIRESTORE_DATABASE_ID` | `(default)` | |
+| `IMAGES_BUCKET` | (vacío) | Bucket de fotos de anchetas; vacío = la API no acepta fotos |
+| `IMAGES_DIR` | (vacío) | Solo desarrollo: carpeta local para las fotos si no hay `IMAGES_BUCKET` |
 
 ```powershell
 go test ./...
@@ -149,7 +151,7 @@ Flujo de ramas: rama de feature → `main` (integración) → `production` (desp
    commit y comprueba `GET /api/health`.
 
 El servicio corre con la cuenta `basket-bliss-backend@` (Firestore y roles de Firebase Auth) y
-recibe `GCP_PROJECT_ID` y `FIRESTORE_DATABASE_ID`; Cloud Run define `PORT`. Es público
+recibe `GCP_PROJECT_ID`, `FIRESTORE_DATABASE_ID` e `IMAGES_BUCKET`; Cloud Run define `PORT`. Es público
 (`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend; la
 API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cloud Run>/docs`.
 

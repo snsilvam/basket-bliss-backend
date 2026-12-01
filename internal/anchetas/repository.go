@@ -5,6 +5,7 @@ import (
 
 	"cloud.google.com/go/firestore"
 
+	"basket-bliss-backend/internal/platform/apperr"
 	"basket-bliss-backend/internal/platform/database"
 )
 
@@ -40,4 +41,36 @@ func (r *Repository) List(ctx context.Context, merchantID string) ([]Ancheta, er
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func (r *Repository) Get(ctx context.Context, merchantID, anchetaID string) (Ancheta, error) {
+	snap, err := database.Anchetas(r.db, merchantID).Doc(anchetaID).Get(ctx)
+	if err != nil {
+		if database.IsNotFound(err) {
+			return Ancheta{}, apperr.NotFound("la ancheta %q no existe", anchetaID)
+		}
+		return Ancheta{}, err
+	}
+	var a Ancheta
+	if err := snap.DataTo(&a); err != nil {
+		return Ancheta{}, err
+	}
+	a.ID = snap.Ref.ID
+	return a, nil
+}
+
+func (r *Repository) AddImage(ctx context.Context, merchantID, anchetaID, imageID string) error {
+	return r.updateImages(ctx, merchantID, anchetaID, firestore.ArrayUnion(imageID))
+}
+
+func (r *Repository) RemoveImage(ctx context.Context, merchantID, anchetaID, imageID string) error {
+	return r.updateImages(ctx, merchantID, anchetaID, firestore.ArrayRemove(imageID))
+}
+
+func (r *Repository) updateImages(ctx context.Context, merchantID, anchetaID string, op any) error {
+	_, err := database.Anchetas(r.db, merchantID).Doc(anchetaID).Update(ctx, []firestore.Update{{Path: "images", Value: op}})
+	if database.IsNotFound(err) {
+		return apperr.NotFound("la ancheta %q no existe", anchetaID)
+	}
+	return err
 }

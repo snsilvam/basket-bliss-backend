@@ -18,8 +18,19 @@ type Ancheta struct {
 	Items       []Item    `json:"items" firestore:"items"`
 	CreatedAt   time.Time `json:"createdAt" firestore:"createdAt"`
 
+	// ImageIDs son los nombres de archivo de las fotos, en orden de subida. El objeto en el
+	// bucket es imageObject(merchantId, anchetaId, imageId).
+	ImageIDs []string `json:"-" firestore:"images"`
+	// Images es lo que ve el front: ID y URL pública. Se calcula, no se guarda.
+	Images []Image `json:"images" firestore:"-"`
+
 	// Available es cuántas anchetas se pueden armar con el stock actual. Se calcula, no se guarda.
 	Available int `json:"available" firestore:"-"`
+}
+
+type Image struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
 }
 
 type ItemInput struct {

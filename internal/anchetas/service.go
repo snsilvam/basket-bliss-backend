@@ -16,10 +16,11 @@ type productLister interface {
 type Service struct {
 	repo     *Repository
 	products productLister
+	images   ImageStore // nil si no hay bucket configurado: no se pueden subir fotos
 }
 
-func NewService(repo *Repository, products productLister) *Service {
-	return &Service{repo: repo, products: products}
+func NewService(repo *Repository, products productLister, images ImageStore) *Service {
+	return &Service{repo: repo, products: products, images: images}
 }
 
 // Create es el flujo 2: registrar una ancheta con productos que ya existen.
@@ -68,6 +69,7 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 		return Ancheta{}, err
 	}
 	a.Available = available(a.Items, stock)
+	s.withImageURLs(merchantID, &a)
 	return a, nil
 }
 
@@ -83,6 +85,7 @@ func (s *Service) List(ctx context.Context, merchantID string) ([]Ancheta, error
 	}
 	for i := range list {
 		list[i].Available = available(list[i].Items, stock)
+		s.withImageURLs(merchantID, &list[i])
 	}
 	return list, nil
 }
