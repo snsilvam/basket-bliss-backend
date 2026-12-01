@@ -27,13 +27,16 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 	if name == "" {
 		return Product{}, apperr.Invalid("el nombre del producto es obligatorio")
 	}
+	if in.Price <= 0 {
+		return Product{}, apperr.Invalid("el precio debe ser mayor que cero")
+	}
 	if in.Stock < 0 {
 		return Product{}, apperr.Invalid("el stock no puede ser negativo")
 	}
 	if _, err := s.merchants.Get(ctx, merchantID); err != nil {
 		return Product{}, err
 	}
-	return s.repo.Create(ctx, merchantID, Product{Name: name, Stock: in.Stock, CreatedAt: time.Now().UTC()})
+	return s.repo.Create(ctx, merchantID, Product{Name: name, Price: in.Price, Stock: in.Stock, CreatedAt: time.Now().UTC()})
 }
 
 func (s *Service) List(ctx context.Context, merchantID string) ([]Product, error) {
