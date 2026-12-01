@@ -19,6 +19,7 @@ import (
 	"basket-bliss-backend/internal/merchants"
 	"basket-bliss-backend/internal/orders"
 	"basket-bliss-backend/internal/platform/authn"
+	"basket-bliss-backend/internal/platform/bucket"
 	"basket-bliss-backend/internal/platform/config"
 	"basket-bliss-backend/internal/platform/database"
 	"basket-bliss-backend/internal/platform/web"
@@ -52,10 +53,31 @@ func run() error {
 		return err
 	}
 
+	// Fotos de anchetas: bucket de Cloud Storage en producción, carpeta local en desarrollo.
+	var images anchetas.ImageStore
+	var localImages *bucket.Dir
+	switch {
+	case cfg.ImagesBucket != "":
+		b, err := bucket.New(ctx, cfg.ImagesBucket)
+		if err != nil {
+			return fmt.Errorf("conectando a Cloud Storage: %w", err)
+		}
+		defer b.Close()
+		images = b
+	case cfg.ImagesDir != "":
+		d, err := bucket.NewDir(cfg.ImagesDir)
+		if err != nil {
+			return fmt.Errorf("preparando la carpeta de fotos: %w", err)
+		}
+		images, localImages = d, d
+	default:
+		slog.Warn("IMAGES_BUCKET e IMAGES_DIR vacíos: no se podrán subir fotos de anchetas")
+	}
+
 	roles := authn.NewRoles(firebaseAuth)
 	merchantSvc := merchants.NewService(merchants.NewRepository(db), roles)
 	productSvc := products.NewService(products.NewRepository(db), merchantSvc)
-	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc)
+	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc, images)
 	customerSvc := customers.NewService(customers.NewRepository(db))
 	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
 	orderSvc := orders.NewService(orders.NewRepository(db))
@@ -92,6 +114,10 @@ func run() error {
 	orders.NewHandler(orderSvc).Register(api)
 	invitations.NewHandler(invitationSvc).Register(api)
 	mux.Handle("/api/", authn.Require(firebaseAuth, authn.Authorize(api)))
+	if localImages != nil {
+		// Público, como el bucket: las URLs de las fotos se abren sin token.
+		mux.Handle("GET "+bucket.URLPrefix, localImages)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),
@@ -106,6 +132,8 @@ func run() error {
 			"project", cfg.ProjectID,
 			"database", cfg.DatabaseID,
 			"firebaseProject", cfg.FirebaseProjectID,
+			"imagesBucket", cfg.ImagesBucket,
+			"imagesDir", cfg.ImagesDir,
 			"emulator", os.Getenv("FIRESTORE_EMULATOR_HOST"))
 		errCh <- srv.ListenAndServe()
 	}()

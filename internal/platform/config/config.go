@@ -17,6 +17,12 @@ type Config struct {
 	// FirebaseProjectID es el proyecto de Firebase Auth que emite los tokens.
 	// Por defecto es el mismo GCP_PROJECT_ID.
 	FirebaseProjectID string
+	// ImagesBucket es el bucket de Cloud Storage de las fotos de anchetas.
+	// Vacío = la API arranca pero no acepta fotos.
+	ImagesBucket string
+	// ImagesDir es una carpeta local para las fotos, solo para desarrollo.
+	// Se usa si ImagesBucket está vacío.
+	ImagesDir string
 }
 
 // LoadDotEnv reads KEY=VALUE pairs from a local .env file. Existing process
@@ -66,6 +72,8 @@ func Load() Config {
 		ProjectID:         os.Getenv("GCP_PROJECT_ID"),
 		DatabaseID:        getenv("FIRESTORE_DATABASE_ID", "(default)"),
 		FirebaseProjectID: getenv("FIREBASE_PROJECT_ID", os.Getenv("GCP_PROJECT_ID")),
+		ImagesBucket:      os.Getenv("IMAGES_BUCKET"),
+		ImagesDir:         os.Getenv("IMAGES_DIR"),
 	}
 }
 

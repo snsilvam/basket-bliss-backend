@@ -34,6 +34,9 @@ func TestAllowed(t *testing.T) {
 		{"merchant ve todas sus órdenes", merchant, get, "/api/merchants/m1/orders", true},
 		{"merchant cambia el estado de una orden", merchant, http.MethodPatch, "/api/merchants/m1/orders/o1", true},
 		{"merchant no cambia órdenes de otro", merchant, http.MethodPatch, "/api/merchants/m2/orders/o1", false},
+		{"merchant sube fotos de anchetas", merchant, post, "/api/merchants/m1/anchetas/a1/images", true},
+		{"merchant borra fotos de anchetas", merchant, http.MethodDelete, "/api/merchants/m1/anchetas/a1/images/i1.jpg", true},
+		{"merchant no sube fotos a otro merchant", merchant, post, "/api/merchants/m2/anchetas/a1/images", false},
 
 		{"customer ve su tienda", customer, get, "/api/merchants/m1", true},
 		{"customer ve anchetas", customer, get, "/api/merchants/m1/anchetas", true},
@@ -41,6 +44,8 @@ func TestAllowed(t *testing.T) {
 		{"customer ve sus compras", customer, get, "/api/merchants/m1/customers/c1/orders", true},
 		{"customer no ve compras de otro", customer, get, "/api/merchants/m1/customers/c2/orders", false},
 		{"customer no crea anchetas", customer, post, "/api/merchants/m1/anchetas", false},
+		{"customer no sube fotos", customer, post, "/api/merchants/m1/anchetas/a1/images", false},
+		{"customer no borra fotos", customer, http.MethodDelete, "/api/merchants/m1/anchetas/a1/images/i1.jpg", false},
 		{"customer no ve productos", customer, get, "/api/merchants/m1/products", false},
 		{"customer no ve customers", customer, get, "/api/merchants/m1/customers", false},
 		{"customer no invita", customer, post, "/api/merchants/m1/invitations", false},

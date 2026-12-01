@@ -23,6 +23,8 @@ env:
   # Cuenta con la que corre la API: lee/escribe Firestore y asigna roles en Firebase Auth.
   RUNTIME_SERVICE_ACCOUNT: basket-bliss-backend@basket-bliss-515621.iam.gserviceaccount.com
   FIRESTORE_DATABASE_ID: basket-bliss-database
+  # Bucket de fotos de anchetas (lo crea scripts/setup-gcp.sh).
+  IMAGES_BUCKET: basket-bliss-515621-anchetas
 
 jobs:
   deploy:
@@ -78,7 +80,7 @@ jobs:
             --service-account "$RUNTIME_SERVICE_ACCOUNT" \
             --allow-unauthenticated \
             --port 8080 \
-            --set-env-vars "^;^GCP_PROJECT_ID=$PROJECT_ID;FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID"
+            --set-env-vars "^;^GCP_PROJECT_ID=$PROJECT_ID;FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID;IMAGES_BUCKET=$IMAGES_BUCKET"
 
       - name: Smoke test
         run: |
