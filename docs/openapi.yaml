@@ -6,6 +6,8 @@ info:
     API REST para administrar merchants, productos, anchetas, customers y órdenes.
     Los precios se expresan en pesos enteros. Las órdenes se crean como
     `pending_payment`; no hay pasarela de pagos y el inventario se descuenta al comprar.
+    Después el merchant mueve cada orden a mano por su ciclo de vida:
+    `pending_payment` → `paid` → `in_progress` → `in_transit` → `delivered`.
     Todos los endpoints salvo `/api/health` exigen un ID token de Firebase Auth en
     `Authorization: Bearer <token>`; sin token válido responden 401.
     El rol va en los custom claims del token (`role`: merchant | customer, `merchantId`).
@@ -300,7 +302,8 @@ paths:
       operationId: createOrder
       description: >-
         Verifica y descuenta el stock dentro de una transacción de Firestore. La
-        orden queda en `pending_payment`; el pago no se procesa en esta versión.
+        orden queda en `pending_payment`; el pago no se procesa en esta versión. Solo el
+        propio customer puede comprar; el estado lo cambia después el merchant.
       requestBody:
         required: true
         content:
@@ -316,13 +319,18 @@ paths:
               example:
                 id: orderabc
                 customerId: customer321
+                customerName: Ana Pérez
+                customerEmail: ana@example.com
                 anchetaId: ancheta789
                 anchetaName: Desayuno especial
                 quantity: 1
                 unitPrice: 85000
                 total: 85000
                 status: pending_payment
+                history:
+                  - { status: pending_payment, at: '2026-11-27T16:00:00Z' }
                 createdAt: '2026-11-27T16:00:00Z'
+                updatedAt: '2026-11-27T16:00:00Z'
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -331,6 +339,7 @@ paths:
       tags: [Orders]
       summary: Listar órdenes de un customer
       operationId: listOrders
+      description: El customer ve sus propias compras y su estado, pero no puede cambiarlo.
       responses:
         '200':
           description: Órdenes ordenadas por fecha de creación descendente.
@@ -339,6 +348,60 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Order' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/orders:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Orders]
+      summary: Listar todas las órdenes del merchant
+      operationId: listMerchantOrders
+      description: Órdenes de todos los customers de la tienda. Solo el merchant dueño.
+      responses:
+        '200':
+          description: Órdenes ordenadas por fecha de creación descendente.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/orders/{orderId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/OrderId'
+    patch:
+      tags: [Orders]
+      summary: Cambiar el estado de una orden
+      operationId: updateOrderStatus
+      description: >-
+        Solo el merchant dueño, a mano. La orden avanza un paso
+        (`pending_payment` → `paid` → `in_progress` → `in_transit` → `delivered`) o regresa uno
+        para corregir un error; saltar pasos responde 409. Pedir el estado actual no cambia nada
+        (un doble clic no avanza dos pasos). Si la orden tiene un estado fuera del flujo, se puede
+        llevar a cualquiera. Cada cambio se agrega a `history`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateOrderStatus' }
+            example: { status: paid }
+      responses:
+        '200':
+          description: Orden con el estado nuevo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: El cambio salta pasos del flujo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: 'la orden está en Pagada; solo puede avanzar a En progreso o regresar a Pendiente de pago' }
         '500': { $ref: '#/components/responses/InternalError' }
 components:
   securitySchemes:
@@ -362,6 +425,13 @@ components:
       description: ID del customer en Firestore.
       schema: { type: string, minLength: 1 }
       example: customer321
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      description: ID de la orden en Firestore.
+      schema: { type: string, minLength: 1 }
+      example: orderabc
   responses:
     Unauthorized:
       description: Falta el ID token de Firebase o no es válido.
@@ -382,7 +452,7 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           example: { error: el nombre es obligatorio }
     NotFound:
-      description: El merchant, customer o ancheta indicado no existe.
+      description: El merchant, customer, ancheta u orden indicado no existe.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -478,19 +548,46 @@ components:
       properties:
         anchetaId: { type: string, minLength: 1 }
         quantity: { type: integer, minimum: 1, maximum: 100 }
+    UpdateOrderStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/OrderStatus' }
+    OrderStatus:
+      type: string
+      enum: [pending_payment, paid, in_progress, in_transit, delivered]
+      description: >-
+        Pendiente de pago, Pagada, En progreso, En camino, Entregada. Una orden editada a mano
+        en Firestore puede traer otro valor; el merchant la corrige con `updateOrderStatus`.
+    StatusChange:
+      type: object
+      required: [status, at]
+      properties:
+        status: { type: string }
+        at: { type: string, format: date-time }
     Order:
       type: object
-      required: [id, customerId, anchetaId, anchetaName, quantity, unitPrice, total, status, createdAt]
+      required: [id, customerId, customerName, customerEmail, anchetaId, anchetaName, quantity, unitPrice, total, status, history, createdAt, updatedAt]
       properties:
         id: { type: string }
         customerId: { type: string }
+        customerName: { type: string, description: Nombre del customer al momento de la compra. }
+        customerEmail: { type: string }
         anchetaId: { type: string }
         anchetaName: { type: string }
         quantity: { type: integer }
         unitPrice: { type: integer, format: int64, description: Precio unitario en pesos enteros. }
         total: { type: integer, format: int64, description: Total en pesos enteros. }
-        status: { type: string, const: pending_payment }
+        status:
+          type: string
+          description: Normalmente uno de OrderStatus.
+          examples: [pending_payment, paid, in_progress, in_transit, delivered]
+        history:
+          type: array
+          description: Cambios de estado, del más antiguo al más reciente. El primero es la compra.
+          items: { $ref: '#/components/schemas/StatusChange' }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     Error:
       type: object
       required: [error]

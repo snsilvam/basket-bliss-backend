@@ -31,6 +31,9 @@ func TestAllowed(t *testing.T) {
 		{"merchant crea invitaciones", merchant, post, "/api/merchants/m1/invitations", true},
 		{"merchant ve sus customers", merchant, get, "/api/merchants/m1/customers", true},
 		{"merchant no entra a otro merchant", merchant, get, "/api/merchants/m2/products", false},
+		{"merchant ve todas sus órdenes", merchant, get, "/api/merchants/m1/orders", true},
+		{"merchant cambia el estado de una orden", merchant, http.MethodPatch, "/api/merchants/m1/orders/o1", true},
+		{"merchant no cambia órdenes de otro", merchant, http.MethodPatch, "/api/merchants/m2/orders/o1", false},
 
 		{"customer ve su tienda", customer, get, "/api/merchants/m1", true},
 		{"customer ve anchetas", customer, get, "/api/merchants/m1/anchetas", true},
@@ -42,6 +45,10 @@ func TestAllowed(t *testing.T) {
 		{"customer no ve customers", customer, get, "/api/merchants/m1/customers", false},
 		{"customer no invita", customer, post, "/api/merchants/m1/invitations", false},
 		{"customer no entra a otra tienda", customer, get, "/api/merchants/m2/anchetas", false},
+		{"customer no ve las órdenes del merchant", customer, get, "/api/merchants/m1/orders", false},
+		{"customer no cambia el estado", customer, http.MethodPatch, "/api/merchants/m1/orders/o1", false},
+		{"customer no cambia el estado de su compra", customer, http.MethodPatch, "/api/merchants/m1/customers/c1/orders", false},
+		{"sin rol no ve órdenes", nobody, get, "/api/merchants/m1/orders", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

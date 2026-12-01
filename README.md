@@ -9,8 +9,10 @@ API REST para los flujos v1 de la arquitectura:
 | 3 | Invitar customer | `POST /api/merchants/{merchantId}/invitations` · `POST /api/invitations/{token}/accept` | merchant invita · usuario acepta → queda customer |
 | 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available`) | merchant y sus customers |
 | 5 | Comprar ancheta | `POST /api/merchants/{merchantId}/customers/{customerId}/orders` | el propio customer |
+| 6 | Gestionar órdenes (estado manual) | `GET /api/merchants/{merchantId}/orders` · `PATCH /api/merchants/{merchantId}/orders/{orderId}` | solo el merchant |
 
-También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders`,
+También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders`
+(el customer ve sus compras y su estado, sin poder cambiarlo),
 `GET /api/me` (usuario y rol de la sesión) y `GET /api/health`.
 
 **Autenticación y roles:** todo `/api/` salvo `/api/health` exige un ID token de Firebase Auth en
@@ -26,7 +28,18 @@ solo ve lo suyo y cada customer solo las anchetas de su tienda y sus propias ór
 Las invitaciones son de un solo uso y vencen en 7 días; en Firestore solo se guarda el hash
 del token (`invitations/{sha256}`). En Swagger UI, usa **Authorize** y pega un token para probar.
 
-Sin pasarela de pagos: la orden queda en `pending_payment` y el stock ya descontado.
+**Órdenes:** sin pasarela de pagos, la compra crea la orden en `pending_payment` con el stock ya
+descontado. Desde ahí el merchant la mueve a mano por este flujo:
+
+```
+pending_payment → paid → in_progress → in_transit → delivered
+Pendiente de pago  Pagada  En progreso   En camino    Entregada
+```
+
+`PATCH .../orders/{orderId}` con `{"status": "paid"}` avanza un paso o regresa uno (para corregir
+un error); saltar pasos responde 409. Pedir el estado en que ya está no cambia nada, así un doble
+clic no avanza dos pasos. Si una orden trae un estado fuera del flujo (por ejemplo, editado a mano
+en Firestore), se puede llevar a cualquiera. Cada cambio queda en `history` con su fecha.
 
 ## Estructura
 
@@ -34,13 +47,14 @@ Sigue [Organizing a Go module](https://go.dev/doc/modules/layout) para un servic
 
 ```
 cmd/api/main.go          punto de entrada: config, Firestore, dependencias y HTTP
+cmd/migrate-orders/      migración de una vez: órdenes al modelo nuevo (ver abajo)
 internal/
   merchants/             handler.go · service.go · repository.go · model.go
   products/
   anchetas/
   customers/             se crean al aceptar una invitación (ID = uid)
   invitations/           invitación de un solo uso; aceptar es una transacción de Firestore
-  orders/                la compra es una transacción de Firestore
+  orders/                la compra y cada cambio de estado son transacciones de Firestore
   platform/
     config/              variables de entorno
     database/            cliente Firestore + rutas de colecciones
@@ -63,7 +77,21 @@ merchants/{merchantId}
   products/{productId}          { name, stock }
   anchetas/{anchetaId}          { name, description, price, items[{productId, productName, quantity}] }
   customers/{customerId}        { name, email }
-    orders/{orderId}            { anchetaId, anchetaName, quantity, unitPrice, total, status }
+  orders/{orderId}              { customerId, customerName, customerEmail, anchetaId, anchetaName,
+                                  quantity, unitPrice, total, status, history[{status, at}],
+                                  createdAt, updatedAt }
+```
+
+Las órdenes cuelgan del merchant, no del customer: el merchant las lista todas con una sola
+consulta y las de un customer se filtran por `customerId`. Las dos consultas usan los índices
+automáticos de Firestore, sin índices compuestos. El nombre y el email del customer se copian en
+la orden al comprar, igual que el nombre de la ancheta.
+
+Antes las órdenes vivían en `customers/{customerId}/orders`. Para moverlas al modelo nuevo:
+
+```powershell
+go run ./cmd/migrate-orders          # muestra qué movería, sin escribir
+go run ./cmd/migrate-orders -apply   # las mueve; se puede repetir sin duplicar
 ```
 
 `available` de una ancheta = mínimo de `stock / cantidad` entre sus productos. Comprar descuenta
