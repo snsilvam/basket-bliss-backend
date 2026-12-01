@@ -2,11 +2,13 @@ package orders
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"cloud.google.com/go/firestore"
 
 	"basket-bliss-backend/internal/anchetas"
+	"basket-bliss-backend/internal/customers"
 	"basket-bliss-backend/internal/platform/apperr"
 	"basket-bliss-backend/internal/platform/database"
 	"basket-bliss-backend/internal/products"
@@ -23,14 +25,19 @@ func NewRepository(db *firestore.Client) *Repository {
 // Purchase hace la compra en una sola transacción: comprueba el stock de cada
 // producto de la ancheta, lo descuenta y crea la orden. Si dos compras compiten
 // por el mismo stock, Firestore reintenta la transacción y no hay sobreventa.
-func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anchetaID string, qty int) (Order, error) {
+func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anchetaID string, qty int, now time.Time) (Order, error) {
 	var order Order
 	err := r.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// En una transacción de Firestore todas las lecturas van antes que las escrituras.
-		if _, err := tx.Get(database.Customers(r.db, merchantID).Doc(customerID)); err != nil {
+		csnap, err := tx.Get(database.Customers(r.db, merchantID).Doc(customerID))
+		if err != nil {
 			if database.IsNotFound(err) {
 				return apperr.NotFound("el customer %q no existe", customerID)
 			}
+			return err
+		}
+		var c customers.Customer
+		if err := csnap.DataTo(&c); err != nil {
 			return err
 		}
 
@@ -77,16 +84,20 @@ func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anche
 			}
 		}
 
-		ref := database.Orders(r.db, merchantID, customerID).NewDoc()
+		ref := database.Orders(r.db, merchantID).NewDoc()
 		order = Order{
-			CustomerID:  customerID,
-			AnchetaID:   anchetaID,
-			AnchetaName: a.Name,
-			Quantity:    qty,
-			UnitPrice:   a.Price,
-			Total:       a.Price * int64(qty),
-			Status:      StatusPendingPayment,
-			CreatedAt:   time.Now().UTC(),
+			CustomerID:    customerID,
+			CustomerName:  c.Name,
+			CustomerEmail: c.Email,
+			AnchetaID:     anchetaID,
+			AnchetaName:   a.Name,
+			Quantity:      qty,
+			UnitPrice:     a.Price,
+			Total:         a.Price * int64(qty),
+			Status:        StatusPendingPayment,
+			History:       []StatusChange{{Status: StatusPendingPayment, At: now}},
+			CreatedAt:     now,
+			UpdatedAt:     now,
 		}
 		if err := tx.Create(ref, order); err != nil {
 			return err
@@ -100,8 +111,65 @@ func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anche
 	return order, nil
 }
 
-func (r *Repository) List(ctx context.Context, merchantID, customerID string) ([]Order, error) {
-	docs, err := database.Orders(r.db, merchantID, customerID).OrderBy("createdAt", firestore.Desc).Documents(ctx).GetAll()
+// List devuelve todas las órdenes del merchant, de la más reciente a la más antigua.
+func (r *Repository) List(ctx context.Context, merchantID string) ([]Order, error) {
+	return r.query(ctx, database.Orders(r.db, merchantID).OrderBy("createdAt", firestore.Desc))
+}
+
+// ListByCustomer filtra por customer y ordena en memoria: un customer tiene pocas órdenes
+// y así la consulta usa el índice automático de customerId, sin índice compuesto.
+func (r *Repository) ListByCustomer(ctx context.Context, merchantID, customerID string) ([]Order, error) {
+	list, err := r.query(ctx, database.Orders(r.db, merchantID).Where("customerId", "==", customerID))
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(list, func(a, b Order) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return list, nil
+}
+
+// UpdateStatus cambia el estado de la orden en una transacción y lo agrega al historial.
+// check recibe el estado actual y el pedido, y decide si el cambio es válido. Si la orden
+// ya está en ese estado, la devuelve sin escribir nada.
+func (r *Repository) UpdateStatus(ctx context.Context, merchantID, orderID, status string, now time.Time, check func(from, to string) error) (Order, error) {
+	var order Order
+	err := r.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		ref := database.Orders(r.db, merchantID).Doc(orderID)
+		snap, err := tx.Get(ref)
+		if err != nil {
+			if database.IsNotFound(err) {
+				return apperr.NotFound("la orden %q no existe", orderID)
+			}
+			return err
+		}
+		if err := snap.DataTo(&order); err != nil {
+			return err
+		}
+		order.ID = ref.ID
+
+		if order.Status == status {
+			return nil
+		}
+		if err := check(order.Status, status); err != nil {
+			return err
+		}
+
+		order.Status = status
+		order.UpdatedAt = now
+		order.History = append(order.History, StatusChange{Status: status, At: now})
+		return tx.Update(ref, []firestore.Update{
+			{Path: "status", Value: order.Status},
+			{Path: "updatedAt", Value: order.UpdatedAt},
+			{Path: "history", Value: order.History},
+		})
+	})
+	if err != nil {
+		return Order{}, err
+	}
+	return order, nil
+}
+
+func (r *Repository) query(ctx context.Context, q firestore.Query) ([]Order, error) {
+	docs, err := q.Documents(ctx).GetAll()
 	if err != nil {
 		return nil, err
 	}

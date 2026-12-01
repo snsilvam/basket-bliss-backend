@@ -53,7 +53,8 @@ func Authorize(next http.Handler) http.Handler {
 //	GET  /api/me                                         cualquiera con sesión
 //	POST /api/merchants                                  sin rol (o merchant: reintento idempotente)
 //	POST /api/invitations/{token}/accept                 cualquiera (el servicio valida)
-//	*    /api/merchants/{id}/...                         el merchant dueño (merchantId del token)
+//	*    /api/merchants/{id}/...                         el merchant dueño (merchantId del token),
+//	                                                     incluidas orders y orders/{orderId} (solo él)
 //	GET  /api/merchants/{id}                             customer de esa tienda
 //	GET  /api/merchants/{id}/anchetas                    customer de esa tienda
 //	*    /api/merchants/{id}/customers/{uid}/orders      el propio customer (uid del token)

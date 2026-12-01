@@ -8,10 +8,12 @@ import "cloud.google.com/go/firestore"
 //	merchants/{merchantId}/products/{productId}
 //	merchants/{merchantId}/anchetas/{anchetaId}
 //	merchants/{merchantId}/customers/{customerId}
-//	merchants/{merchantId}/customers/{customerId}/orders/{orderId}
+//	merchants/{merchantId}/orders/{orderId}          con customerId como campo
 //	invitations/{sha256 del token}
 //
 // Con Firebase Auth, merchantId es el uid del dueño y customerId es el uid del customer.
+// Las órdenes cuelgan del merchant (no del customer) para que el merchant las liste todas
+// con una sola consulta; las de un customer se filtran por customerId.
 
 func Merchants(db *firestore.Client) *firestore.CollectionRef {
 	return db.Collection("merchants")
@@ -29,8 +31,8 @@ func Customers(db *firestore.Client, merchantID string) *firestore.CollectionRef
 	return Merchants(db).Doc(merchantID).Collection("customers")
 }
 
-func Orders(db *firestore.Client, merchantID, customerID string) *firestore.CollectionRef {
-	return Customers(db, merchantID).Doc(customerID).Collection("orders")
+func Orders(db *firestore.Client, merchantID string) *firestore.CollectionRef {
+	return Merchants(db).Doc(merchantID).Collection("orders")
 }
 
 func Invitations(db *firestore.Client) *firestore.CollectionRef {
