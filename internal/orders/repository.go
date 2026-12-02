@@ -111,6 +111,53 @@ func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anche
 	return order, nil
 }
 
+// Get devuelve una orden del merchant.
+func (r *Repository) Get(ctx context.Context, merchantID, orderID string) (Order, error) {
+	snap, err := database.Orders(r.db, merchantID).Doc(orderID).Get(ctx)
+	if err != nil {
+		if database.IsNotFound(err) {
+			return Order{}, apperr.NotFound("la orden %q no existe", orderID)
+		}
+		return Order{}, err
+	}
+	var o Order
+	if err := snap.DataTo(&o); err != nil {
+		return Order{}, err
+	}
+	o.ID = snap.Ref.ID
+	return o, nil
+}
+
+// MarkPaid pasa la orden a paid por un pago en línea y guarda el ID del pago, en una
+// transacción. fits recibe la orden y decide si el pago le corresponde; si responde false,
+// no escribe nada.
+func (r *Repository) MarkPaid(ctx context.Context, merchantID, orderID, paymentID string, now time.Time, fits func(Order) (bool, error)) error {
+	return r.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		ref := database.Orders(r.db, merchantID).Doc(orderID)
+		snap, err := tx.Get(ref)
+		if err != nil {
+			if database.IsNotFound(err) {
+				return apperr.NotFound("la orden %q no existe", orderID)
+			}
+			return err
+		}
+		var o Order
+		if err := snap.DataTo(&o); err != nil {
+			return err
+		}
+		o.ID = ref.ID
+		if ok, err := fits(o); !ok || err != nil {
+			return err
+		}
+		return tx.Update(ref, []firestore.Update{
+			{Path: "status", Value: StatusPaid},
+			{Path: "paymentId", Value: paymentID},
+			{Path: "updatedAt", Value: now},
+			{Path: "history", Value: append(o.History, StatusChange{Status: StatusPaid, At: now})},
+		})
+	})
+}
+
 // List devuelve todas las órdenes del merchant, de la más reciente a la más antigua.
 func (r *Repository) List(ctx context.Context, merchantID string) ([]Order, error) {
 	return r.query(ctx, database.Orders(r.db, merchantID).OrderBy("createdAt", firestore.Desc))

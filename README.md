@@ -9,13 +9,14 @@ API REST para los flujos v1 de la arquitectura:
 | 3 | Invitar customer | `POST /api/merchants/{merchantId}/invitations` · `POST /api/invitations/{token}/accept` | merchant invita · usuario acepta → queda customer |
 | 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available`) | merchant y sus customers |
 | 5 | Comprar ancheta | `POST /api/merchants/{merchantId}/customers/{customerId}/orders` | el propio customer |
+| 5b | Pagar la orden en Mercado Pago | `POST .../customers/{customerId}/orders/{orderId}/checkout` · `POST /api/webhooks/mercadopago` | el propio customer · Mercado Pago avisa |
 | 6 | Gestionar órdenes (estado manual) | `GET /api/merchants/{merchantId}/orders` · `PATCH /api/merchants/{merchantId}/orders/{orderId}` | solo el merchant |
 
 También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders`
 (el customer ve sus compras y su estado, sin poder cambiarlo),
 `GET /api/me` (usuario y rol de la sesión) y `GET /api/health`.
 
-**Autenticación y roles:** todo `/api/` salvo `/api/health` exige un ID token de Firebase Auth en
+**Autenticación y roles:** todo `/api/` salvo `/api/health` y el webhook de Mercado Pago exige un ID token de Firebase Auth en
 `Authorization: Bearer <token>` (el front lo envía solo). El backend lo verifica con el
 Firebase Admin SDK usando las mismas credenciales ADC; el project ID por defecto es
 `GCP_PROJECT_ID` (se cambia con `FIREBASE_PROJECT_ID`).
@@ -28,8 +29,9 @@ solo ve lo suyo y cada customer solo las anchetas de su tienda y sus propias ór
 Las invitaciones son de un solo uso y vencen en 7 días; en Firestore solo se guarda el hash
 del token (`invitations/{sha256}`). En Swagger UI, usa **Authorize** y pega un token para probar.
 
-**Órdenes:** sin pasarela de pagos, la compra crea la orden en `pending_payment` con el stock ya
-descontado. Desde ahí el merchant la mueve a mano por este flujo:
+**Órdenes:** la compra crea la orden en `pending_payment` con el stock ya descontado. Cuando
+Mercado Pago aprueba el pago, pasa sola a `paid`; si se pagó por otro medio, el merchant la marca
+a mano. De ahí en adelante el merchant la mueve a mano por este flujo:
 
 ```
 pending_payment → paid → in_progress → in_transit → delivered
@@ -40,6 +42,24 @@ Pendiente de pago  Pagada  En progreso   En camino    Entregada
 un error); saltar pasos responde 409. Pedir el estado en que ya está no cambia nada, así un doble
 clic no avanza dos pasos. Si una orden trae un estado fuera del flujo (por ejemplo, editado a mano
 en Firestore), se puede llevar a cualquiera. Cada cambio queda en `history` con su fecha.
+
+**Pagos (Mercado Pago Checkout Pro, con el [SDK oficial de Go](https://github.com/mercadopago/sdk-go)):**
+
+1. Después de comprar, el front llama `POST .../orders/{orderId}/checkout`. El backend crea una
+   preferencia de pago con la ancheta, la cantidad, el precio en COP y
+   `external_reference = "{merchantId}/{orderId}"`, y responde `{"url": "<init_point>"}`.
+2. El front lleva al customer a esa URL. Paga en Mercado Pago (tarjeta, PSE, efectivo) y vuelve a
+   `/c/shop?pago=aprobado|pendiente|rechazado`.
+3. Mercado Pago avisa a `POST /api/webhooks/mercadopago`. El aviso no lleva token de Firebase,
+   así que el backend no le cree: consulta el pago con el access token y solo si está `approved`,
+   apunta a una orden existente y es por su `total` en COP, pasa la orden de `pending_payment` a
+   `paid` y guarda `paymentId`. Si la orden ya no está en `pending_payment` no hace nada:
+   Mercado Pago repite los avisos, y un aviso tardío no debe regresar una orden que ya avanzó.
+
+Si el customer cierra la pestaña, en "Mis compras" tiene **Pagar** para las órdenes pendientes
+(cada clic crea una preferencia nueva para la misma orden). Sin `MP_ACCESS_TOKEN`, `checkout`
+responde 409 y todo sigue a mano, como antes. Todos los pagos llegan a la cuenta de Mercado Pago
+dueña del token. Reembolsos y contracargos se manejan a mano en el panel de Mercado Pago.
 
 ## Estructura
 
@@ -60,6 +80,7 @@ internal/
     database/            cliente Firestore + rutas de colecciones
     apperr/              errores de negocio (400/401/404/409)
     authn/               ID token de Firebase, roles (custom claims) y política de acceso
+    mercadopago/         Checkout Pro con el SDK oficial: preferencia, consulta del pago, aviso
     web/                 JSON, errores HTTP, log de peticiones
 ```
 
@@ -78,8 +99,8 @@ merchants/{merchantId}
   anchetas/{anchetaId}          { name, description, price, items[{productId, productName, quantity}] }
   customers/{customerId}        { name, email }
   orders/{orderId}              { customerId, customerName, customerEmail, anchetaId, anchetaName,
-                                  quantity, unitPrice, total, status, history[{status, at}],
-                                  createdAt, updatedAt }
+                                  quantity, unitPrice, total, status, paymentId?, history[{status, at}],
+                                  createdAt, updatedAt }   paymentId: pago de Mercado Pago que la pagó
 ```
 
 Las órdenes cuelgan del merchant, no del customer: el merchant las lista todas con una sola
@@ -133,10 +154,19 @@ instalación de Google Cloud CLI.
 | `FIRESTORE_DATABASE_ID` | `(default)` | |
 | `IMAGES_BUCKET` | (vacío) | Bucket de fotos de anchetas; vacío = la API no acepta fotos |
 | `IMAGES_DIR` | (vacío) | Solo desarrollo: carpeta local para las fotos si no hay `IMAGES_BUCKET` |
+| `MP_ACCESS_TOKEN` | (vacío) | Access token de Mercado Pago; vacío = no se cobra en línea. Es secreto: solo en `.env` o Secret Manager |
+| `PUBLIC_URL` | (vacío) | URL del sitio, obligatoria con `MP_ACCESS_TOKEN`: URLs de regreso del checkout y del webhook |
 
 ```powershell
 go test ./...
 ```
+
+**Probar pagos en local:** usa el access token de prueba (*Tus integraciones → Credenciales de
+prueba*), paga con una tarjeta de prueba (en la documentación de Checkout Pro de Mercado Pago
+Colombia) y entra a Mercado Pago con un usuario de prueba comprador. Con `PUBLIC_URL=http://localhost:5173`,
+Mercado Pago no puede llamar al webhook ni regresar solo a localhost: el pago funciona, pero la
+orden no pasa sola a Pagada (márcala a mano). Para probar el flujo completo, usa el ambiente
+desplegado con el token de prueba, o un túnel https apuntando al front y esa URL en `PUBLIC_URL`.
 
 ## Deploy
 
@@ -151,8 +181,17 @@ Flujo de ramas: rama de feature → `main` (integración) → `production` (desp
    commit y comprueba `GET /api/health`.
 
 El servicio corre con la cuenta `basket-bliss-backend@` (Firestore y roles de Firebase Auth) y
-recibe `GCP_PROJECT_ID`, `FIRESTORE_DATABASE_ID` e `IMAGES_BUCKET`; Cloud Run define `PORT`. Es público
-(`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend; la
+recibe `GCP_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `IMAGES_BUCKET` y `PUBLIC_URL`; Cloud Run define `PORT`.
+`MP_ACCESS_TOKEN` sale del secreto `mp-access-token` de Secret Manager (`--set-secrets`): el
+deploy falla si el secreto no tiene al menos una versión. Para cargar o cambiar el token:
+
+```bash
+printf '%s' 'APP_USR-...' | gcloud secrets versions add mp-access-token --data-file=- --project basket-bliss-515621
+```
+
+El token nuevo se usa en el siguiente deploy (o *Run workflow*). El servicio es público
+(`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend y
+Mercado Pago llama al webhook por `https://basket-bliss-515621.web.app/api/webhooks/mercadopago`; la
 API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cloud Run>/docs`.
 
 - **Publicar**: `git push origin main:production`. Si el frontend depende del cambio, publica
@@ -161,5 +200,6 @@ API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cl
 - **Revertir**: `git revert <commit>` en `main` y `git push origin main:production`, o en la
   consola de Cloud Run manda el tráfico a una revisión anterior.
 
-La configuración inicial de GCP para los dos repos (APIs, Artifact Registry, cuentas de servicio
-y Workload Identity) se hace una sola vez con [`scripts/setup-gcp.sh`](scripts/setup-gcp.sh).
+La configuración inicial de GCP para los dos repos (APIs, Artifact Registry, cuentas de servicio,
+Workload Identity y el secreto de Mercado Pago) se hace una sola vez con
+[`scripts/setup-gcp.sh`](scripts/setup-gcp.sh).

@@ -22,6 +22,7 @@ import (
 	"basket-bliss-backend/internal/platform/bucket"
 	"basket-bliss-backend/internal/platform/config"
 	"basket-bliss-backend/internal/platform/database"
+	"basket-bliss-backend/internal/platform/mercadopago"
 	"basket-bliss-backend/internal/platform/web"
 	"basket-bliss-backend/internal/products"
 )
@@ -74,18 +75,37 @@ func run() error {
 		slog.Warn("IMAGES_BUCKET e IMAGES_DIR vacíos: no se podrán subir fotos de anchetas")
 	}
 
+	// Pagos en línea con Mercado Pago (Checkout Pro). Sin token, el merchant marca los pagos a mano.
+	var payments orders.Payments
+	if cfg.MercadoPagoToken != "" {
+		if cfg.PublicURL == "" {
+			return errors.New("MP_ACCESS_TOKEN necesita PUBLIC_URL (la URL del sitio) para las URLs de regreso y el webhook")
+		}
+		mp, err := mercadopago.New(cfg.MercadoPagoToken, cfg.PublicURL)
+		if err != nil {
+			return fmt.Errorf("configurando Mercado Pago: %w", err)
+		}
+		payments = mp
+	} else {
+		slog.Warn("MP_ACCESS_TOKEN vacío: no se cobra en línea; el merchant marca las órdenes pagadas a mano")
+	}
+
 	roles := authn.NewRoles(firebaseAuth)
 	merchantSvc := merchants.NewService(merchants.NewRepository(db), roles)
 	productSvc := products.NewService(products.NewRepository(db), merchantSvc)
 	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc, images)
 	customerSvc := customers.NewService(customers.NewRepository(db))
 	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
-	orderSvc := orders.NewService(orders.NewRepository(db))
+	orderSvc := orders.NewService(orders.NewRepository(db), payments)
+	orderHandler := orders.NewHandler(orderSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	// Avisos de pago de Mercado Pago: sin token de Firebase, así que van fuera de authn.Require.
+	// El handler no le cree al aviso; consulta el pago en Mercado Pago (ver orders.PaymentWebhook).
+	mux.HandleFunc("POST "+mercadopago.WebhookPath, orderHandler.PaymentWebhook)
 	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
 	})
@@ -111,7 +131,7 @@ func run() error {
 	products.NewHandler(productSvc).Register(api)
 	anchetas.NewHandler(anchetaSvc).Register(api)
 	customers.NewHandler(customerSvc).Register(api)
-	orders.NewHandler(orderSvc).Register(api)
+	orderHandler.Register(api)
 	invitations.NewHandler(invitationSvc).Register(api)
 	mux.Handle("/api/", authn.Require(firebaseAuth, authn.Authorize(api)))
 	if localImages != nil {
@@ -134,6 +154,8 @@ func run() error {
 			"firebaseProject", cfg.FirebaseProjectID,
 			"imagesBucket", cfg.ImagesBucket,
 			"imagesDir", cfg.ImagesDir,
+			"mercadoPago", cfg.MercadoPagoToken != "",
+			"publicURL", cfg.PublicURL,
 			"emulator", os.Getenv("FIRESTORE_EMULATOR_HOST"))
 		errCh <- srv.ListenAndServe()
 	}()

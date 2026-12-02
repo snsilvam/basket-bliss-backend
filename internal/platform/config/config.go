@@ -23,6 +23,12 @@ type Config struct {
 	// ImagesDir es una carpeta local para las fotos, solo para desarrollo.
 	// Se usa si ImagesBucket está vacío.
 	ImagesDir string
+	// MercadoPagoToken es el access token de la cuenta de Mercado Pago que recibe los pagos.
+	// Vacío = la API arranca pero no cobra en línea: el merchant marca las órdenes pagadas a mano.
+	MercadoPagoToken string
+	// PublicURL es la URL pública del sitio (Firebase Hosting). De ahí salen las URLs de
+	// regreso del checkout y la del webhook de Mercado Pago. Obligatoria con MercadoPagoToken.
+	PublicURL string
 }
 
 // LoadDotEnv reads KEY=VALUE pairs from a local .env file. Existing process
@@ -74,6 +80,8 @@ func Load() Config {
 		FirebaseProjectID: getenv("FIREBASE_PROJECT_ID", os.Getenv("GCP_PROJECT_ID")),
 		ImagesBucket:      os.Getenv("IMAGES_BUCKET"),
 		ImagesDir:         os.Getenv("IMAGES_DIR"),
+		MercadoPagoToken:  os.Getenv("MP_ACCESS_TOKEN"),
+		PublicURL:         os.Getenv("PUBLIC_URL"),
 	}
 }
 

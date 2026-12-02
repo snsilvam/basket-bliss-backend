@@ -5,10 +5,11 @@ info:
   description: >-
     API REST para administrar merchants, productos, anchetas, customers y órdenes.
     Los precios se expresan en pesos enteros. Las órdenes se crean como
-    `pending_payment`; no hay pasarela de pagos y el inventario se descuenta al comprar.
-    Después el merchant mueve cada orden a mano por su ciclo de vida:
+    `pending_payment` y el inventario se descuenta al comprar. El customer paga en Mercado Pago
+    (Checkout Pro) y la orden pasa sola a `paid` cuando Mercado Pago avisa que el pago fue
+    aprobado. Después el merchant mueve cada orden a mano por su ciclo de vida:
     `pending_payment` → `paid` → `in_progress` → `in_transit` → `delivered`.
-    Todos los endpoints salvo `/api/health` exigen un ID token de Firebase Auth en
+    Todos los endpoints salvo `/api/health` y el webhook de Mercado Pago exigen un ID token de Firebase Auth en
     `Authorization: Bearer <token>`; sin token válido responden 401.
     El rol va en los custom claims del token (`role`: merchant | customer, `merchantId`).
     Un merchant solo accede a su propio merchant; un customer solo ve las anchetas de su
@@ -27,6 +28,7 @@ tags:
   - name: Customers
   - name: Invitations
   - name: Orders
+  - name: Payments
 paths:
   /api/health:
     get:
@@ -352,8 +354,8 @@ paths:
       operationId: createOrder
       description: >-
         Verifica y descuenta el stock dentro de una transacción de Firestore. La
-        orden queda en `pending_payment`; el pago no se procesa en esta versión. Solo el
-        propio customer puede comprar; el estado lo cambia después el merchant.
+        orden queda en `pending_payment`; para pagarla, el front llama después a
+        `createCheckout`. Solo el propio customer puede comprar.
       requestBody:
         required: true
         content:
@@ -399,6 +401,61 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Order' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/customers/{customerId}/orders/{orderId}/checkout:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      tags: [Payments]
+      summary: Abrir el pago de una orden en Mercado Pago
+      operationId: createCheckout
+      description: >-
+        Crea una preferencia de Checkout Pro para una orden `pending_payment` del propio customer
+        y devuelve la URL de Mercado Pago (`init_point`) a la que el front lo lleva. Al terminar,
+        Mercado Pago lo regresa a `/c/shop?pago=aprobado|pendiente|rechazado`. Se puede repetir:
+        cada llamada crea una preferencia nueva para la misma orden.
+      responses:
+        '200':
+          description: URL del checkout de Mercado Pago.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+              example: { url: 'https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=123-abc' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: La orden ya no está pendiente de pago, o la API no tiene Mercado Pago configurado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: la orden ya no está pendiente de pago }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/webhooks/mercadopago:
+    post:
+      tags: [Payments]
+      summary: Aviso de pago de Mercado Pago (webhook)
+      operationId: mercadoPagoWebhook
+      security: []
+      description: >-
+        Lo llama Mercado Pago, sin token de Firebase. Acepta `?type=payment&data.id=<id>` (webhook)
+        y `?topic=payment&id=<id>` (IPN). No le cree al aviso: consulta el pago en Mercado Pago y,
+        si está aprobado y es por el total de la orden de su `external_reference`, pasa la orden de
+        `pending_payment` a `paid`. Los avisos repetidos no cambian nada.
+      parameters:
+        - { name: type, in: query, schema: { type: string }, example: payment }
+        - { name: data.id, in: query, schema: { type: string }, example: '1234567890' }
+      responses:
+        '200':
+          description: >-
+            Aviso recibido. También para avisos que no son de pagos o que no cuadran con ninguna
+            orden (quedan en el log): reintentarlos no cambiaría nada.
+        '500':
+          description: Falló la consulta a Mercado Pago o Firestore; Mercado Pago vuelve a avisar.
   /api/merchants/{merchantId}/orders:
     parameters:
       - $ref: '#/components/parameters/MerchantId'
@@ -651,6 +708,9 @@ components:
           type: string
           description: Normalmente uno de OrderStatus.
           examples: [pending_payment, paid, in_progress, in_transit, delivered]
+        paymentId:
+          type: string
+          description: ID del pago de Mercado Pago que la pagó. No viene si se marcó pagada a mano.
         history:
           type: array
           description: Cambios de estado, del más antiguo al más reciente. El primero es la compra.

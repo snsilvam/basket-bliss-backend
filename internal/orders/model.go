@@ -2,8 +2,9 @@ package orders
 
 import "time"
 
-// Ciclo de vida de una orden. Sin pasarela de pagos en v1: la orden nace en
-// pending_payment (con el stock ya descontado) y el merchant la avanza a mano.
+// Ciclo de vida de una orden. La orden nace en pending_payment (con el stock ya descontado).
+// Pasa a paid sola cuando Mercado Pago aprueba el pago (o a mano, si se pagó por otro medio);
+// de ahí en adelante el merchant la avanza a mano.
 const (
 	StatusPendingPayment = "pending_payment"
 	StatusPaid           = "paid"
@@ -35,6 +36,7 @@ type Order struct {
 	UnitPrice     int64          `json:"unitPrice" firestore:"unitPrice"`
 	Total         int64          `json:"total" firestore:"total"`
 	Status        string         `json:"status" firestore:"status"`
+	PaymentID     string         `json:"paymentId,omitempty" firestore:"paymentId,omitempty"` // pago de Mercado Pago que la pagó
 	History       []StatusChange `json:"history" firestore:"history"`
 	CreatedAt     time.Time      `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt" firestore:"updatedAt"`

@@ -58,6 +58,9 @@ func Authorize(next http.Handler) http.Handler {
 //	GET  /api/merchants/{id}                             customer de esa tienda
 //	GET  /api/merchants/{id}/anchetas                    customer de esa tienda
 //	*    /api/merchants/{id}/customers/{uid}/orders      el propio customer (uid del token)
+//	POST /api/merchants/{id}/customers/{uid}/orders/{orderId}/checkout   el propio customer
+//
+// El webhook de Mercado Pago no pasa por aquí: va fuera de /api/ protegido (ver cmd/api).
 func allowed(u User, method, path string) error {
 	seg := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api"), "/"), "/")
 
@@ -97,6 +100,8 @@ func customerMay(u User, method string, rest []string) bool {
 		return method == http.MethodGet
 	case len(rest) == 3 && rest[0] == "customers" && rest[1] == u.UID && rest[2] == "orders":
 		return method == http.MethodGet || method == http.MethodPost
+	case len(rest) == 5 && rest[0] == "customers" && rest[1] == u.UID && rest[2] == "orders" && rest[4] == "checkout":
+		return method == http.MethodPost
 	}
 	return false
 }
