@@ -1,10 +1,10 @@
 package anchetas
 
 import (
-	"errors"
 	"net/http"
 
 	"basket-bliss-backend/internal/platform/apperr"
+	"basket-bliss-backend/internal/platform/photo"
 	"basket-bliss-backend/internal/platform/web"
 )
 
@@ -19,6 +19,7 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/merchants/{merchantId}/anchetas", h.create)
 	mux.HandleFunc("GET /api/merchants/{merchantId}/anchetas", h.list)
+	mux.HandleFunc("PATCH /api/merchants/{merchantId}/anchetas/{anchetaId}", h.update)
 	mux.HandleFunc("POST /api/merchants/{merchantId}/anchetas/{anchetaId}/images", h.addImage)
 	mux.HandleFunc("DELETE /api/merchants/{merchantId}/anchetas/{anchetaId}/images/{imageId}", h.removeImage)
 }
@@ -46,6 +47,26 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, list)
 }
 
+// update cambia las ocasiones de una ancheta (JSON: {"occasions": [...]}).
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	anchetaID := r.PathValue("anchetaId")
+	if !web.ValidID(anchetaID) {
+		web.Error(w, r, apperr.Invalid("ID de ancheta inválido"))
+		return
+	}
+	var in UpdateInput
+	if err := web.Decode(w, r, &in); err != nil {
+		web.Error(w, r, err)
+		return
+	}
+	a, err := h.svc.Update(r.Context(), r.PathValue("merchantId"), anchetaID, in)
+	if err != nil {
+		web.Error(w, r, err)
+		return
+	}
+	web.JSON(w, http.StatusOK, a)
+}
+
 // addImage recibe multipart/form-data con la foto en el campo "image".
 func (h *Handler) addImage(w http.ResponseWriter, r *http.Request) {
 	anchetaID := r.PathValue("anchetaId")
@@ -53,23 +74,12 @@ func (h *Handler) addImage(w http.ResponseWriter, r *http.Request) {
 		web.Error(w, r, apperr.Invalid("ID de ancheta inválido"))
 		return
 	}
-	// Margen de 64 KB para los encabezados del multipart.
-	r.Body = http.MaxBytesReader(w, r.Body, MaxImageBytes+64<<10)
-	file, header, err := r.FormFile("image")
+	file, err := photo.FromForm(w, r)
 	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			web.Error(w, r, apperr.Invalid("la foto no puede pesar más de 5 MB"))
-			return
-		}
-		web.Error(w, r, apperr.Invalid("envía la foto en el campo \"image\" (multipart/form-data)"))
+		web.Error(w, r, err)
 		return
 	}
 	defer file.Close()
-	if header.Size > MaxImageBytes {
-		web.Error(w, r, apperr.Invalid("la foto no puede pesar más de 5 MB"))
-		return
-	}
 
 	img, err := h.svc.AddImage(r.Context(), r.PathValue("merchantId"), anchetaID, file)
 	if err != nil {

@@ -59,6 +59,15 @@ func (r *Repository) Get(ctx context.Context, merchantID, anchetaID string) (Anc
 	return a, nil
 }
 
+// SetOccasions reemplaza las ocasiones de la ancheta.
+func (r *Repository) SetOccasions(ctx context.Context, merchantID, anchetaID string, occasions []string) error {
+	_, err := database.Anchetas(r.db, merchantID).Doc(anchetaID).Update(ctx, []firestore.Update{{Path: "occasions", Value: occasions}})
+	if database.IsNotFound(err) {
+		return apperr.NotFound("la ancheta %q no existe", anchetaID)
+	}
+	return err
+}
+
 func (r *Repository) AddImage(ctx context.Context, merchantID, anchetaID, imageID string) error {
 	return r.updateImages(ctx, merchantID, anchetaID, firestore.ArrayUnion(imageID))
 }

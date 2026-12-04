@@ -18,6 +18,10 @@ type Ancheta struct {
 	Items       []Item    `json:"items" firestore:"items"`
 	CreatedAt   time.Time `json:"createdAt" firestore:"createdAt"`
 
+	// Occasions son claves de la lista Occasions, en ese mismo orden. La Tienda las usa
+	// como filtros.
+	Occasions []string `json:"occasions" firestore:"occasions,omitempty"`
+
 	// ImageIDs son los nombres de archivo de las fotos, en orden de subida. El objeto en el
 	// bucket es imageObject(merchantId, anchetaId, imageId).
 	ImageIDs []string `json:"-" firestore:"images"`
@@ -26,6 +30,20 @@ type Ancheta struct {
 
 	// Available es cuántas anchetas se pueden armar con el stock actual. Se calcula, no se guarda.
 	Available int `json:"available" firestore:"-"`
+	// Sold es cuántas unidades se han vendido en órdenes ya pagadas. Se calcula, no se guarda.
+	Sold int `json:"sold" firestore:"-"`
+}
+
+// Occasions son las ocasiones con las que el merchant etiqueta sus anchetas. Las claves y su
+// orden deben coincidir con OCCASIONS en el front (shared/lib/occasions.js).
+var Occasions = []string{
+	"cumpleanos",
+	"amor-amistad",
+	"dia-madre",
+	"dia-padre",
+	"navidad",
+	"aniversario",
+	"agradecimiento",
 }
 
 type Image struct {
@@ -43,4 +61,11 @@ type CreateInput struct {
 	Description string      `json:"description"`
 	Price       int64       `json:"price"`
 	Items       []ItemInput `json:"items"`
+	Occasions   []string    `json:"occasions"`
+}
+
+// UpdateInput cambia una ancheta ya registrada. Por ahora solo sus ocasiones; un campo
+// ausente (nil) no se toca.
+type UpdateInput struct {
+	Occasions *[]string `json:"occasions"`
 }

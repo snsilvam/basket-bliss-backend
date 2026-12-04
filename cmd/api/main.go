@@ -54,7 +54,7 @@ func run() error {
 		return err
 	}
 
-	// Fotos de anchetas: bucket de Cloud Storage en producción, carpeta local en desarrollo.
+	// Fotos de anchetas y de la tienda (logo y portada): bucket de Cloud Storage en producción, carpeta local en desarrollo.
 	var images anchetas.ImageStore
 	var localImages *bucket.Dir
 	switch {
@@ -91,9 +91,10 @@ func run() error {
 	}
 
 	roles := authn.NewRoles(firebaseAuth)
-	merchantSvc := merchants.NewService(merchants.NewRepository(db), roles)
+	merchantSvc := merchants.NewService(merchants.NewRepository(db), roles, images)
 	productSvc := products.NewService(products.NewRepository(db), merchantSvc)
-	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc, images)
+	// Las órdenes pagadas dan el conteo de "vendidas" de cada ancheta.
+	anchetaSvc := anchetas.NewService(anchetas.NewRepository(db), productSvc, images, orders.NewRepository(db))
 	customerSvc := customers.NewService(customers.NewRepository(db))
 	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
 	orderSvc := orders.NewService(orders.NewRepository(db), payments)

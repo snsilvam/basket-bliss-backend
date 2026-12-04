@@ -7,10 +7,14 @@ API REST para los flujos v1 de la arquitectura:
 | 1 | Registrar la tienda (onboarding) | `POST /api/merchants` · `GET /api/merchants/{merchantId}` | usuario sin rol → queda merchant |
 | 2 | Registrar ancheta (y sus productos) | `POST /api/merchants/{merchantId}/products` · `POST /api/merchants/{merchantId}/anchetas` | merchant |
 | 3 | Invitar customer | `POST /api/merchants/{merchantId}/invitations` · `POST /api/invitations/{token}/accept` | merchant invita · usuario acepta → queda customer |
-| 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available`) | merchant y sus customers |
+| 4 | Ver anchetas en venta | `GET /api/merchants/{merchantId}/anchetas` (incluye `available` y `sold`) | merchant y sus customers |
 | 5 | Comprar ancheta | `POST /api/merchants/{merchantId}/customers/{customerId}/orders` | el propio customer |
 | 5b | Pagar la orden en Mercado Pago | `POST .../customers/{customerId}/orders/{orderId}/checkout` · `POST /api/webhooks/mercadopago` | el propio customer · Mercado Pago avisa |
 | 6 | Gestionar órdenes (estado manual) | `GET /api/merchants/{merchantId}/orders` · `PATCH /api/merchants/{merchantId}/orders/{orderId}` | solo el merchant |
+
+Portada de la Tienda (solo el merchant): `PATCH /api/merchants/{merchantId}` (eslogan y
+WhatsApp), `PUT|DELETE /api/merchants/{merchantId}/branding/{logo|cover}` (logo y foto de
+portada) y `PATCH /api/merchants/{merchantId}/anchetas/{anchetaId}` (ocasiones de la ancheta).
 
 También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerId}/orders`
 (el customer ve sus compras y su estado, sin poder cambiarlo),
@@ -81,6 +85,7 @@ internal/
     apperr/              errores de negocio (400/401/404/409)
     authn/               ID token de Firebase, roles (custom claims) y política de acceso
     mercadopago/         Checkout Pro con el SDK oficial: preferencia, consulta del pago, aviso
+    photo/               validación de fotos (JPG/PNG/WebP, 5 MB) y la interfaz del bucket
     web/                 JSON, errores HTTP, log de peticiones
 ```
 
@@ -94,12 +99,14 @@ acceso a internet.
 Modelo en Firestore:
 
 ```
-merchants/{merchantId}
+merchants/{merchantId}         { name, email, tagline?, whatsapp?, logo?, cover?, createdAt }
   products/{productId}          { name, stock }
-  anchetas/{anchetaId}          { name, description, price, items[{productId, productName, quantity}] }
+  anchetas/{anchetaId}          { name, description, price, items[{productId, productName, quantity}],
+                                  occasions?, images[] }
   customers/{customerId}        { name, email }
   orders/{orderId}              { customerId, customerName, customerEmail, anchetaId, anchetaName,
-                                  quantity, unitPrice, total, status, paymentId?, history[{status, at}],
+                                  quantity, unitPrice, total, status, giftMessage?, paymentId?,
+                                  history[{status, at}],
                                   createdAt, updatedAt }   paymentId: pago de Mercado Pago que la pagó
 ```
 
@@ -115,7 +122,12 @@ go run ./cmd/migrate-orders          # muestra qué movería, sin escribir
 go run ./cmd/migrate-orders -apply   # las mueve; se puede repetir sin duplicar
 ```
 
-`available` de una ancheta = mínimo de `stock / cantidad` entre sus productos. Comprar descuenta
+`available` de una ancheta = mínimo de `stock / cantidad` entre sus productos. `sold` = suma de
+`quantity` de sus órdenes ya pagadas (Pagada en adelante); se calcula al listar con una consulta
+por `status` que solo lee `anchetaId` y `quantity`, y si falla la lista sale igual, con `sold` en 0.
+Las ocasiones son claves fijas (`cumpleanos`, `amor-amistad`, `dia-madre`, `dia-padre`, `navidad`,
+`aniversario`, `agradecimiento`) que el front muestra como filtros; la lista vive en
+`anchetas.Occasions` y en `shared/lib/occasions.js` del front. Comprar descuenta
 `cantidad × unidades` del stock de cada producto dentro de una transacción, así que dos compras
 simultáneas no pueden vender el mismo stock.
 
@@ -152,7 +164,7 @@ instalación de Google Cloud CLI.
 | `HOST` | (todas las interfaces) | `127.0.0.1` en local evita el aviso del firewall de Windows |
 | `GCP_PROJECT_ID` | se detecta de las credenciales | |
 | `FIRESTORE_DATABASE_ID` | `(default)` | |
-| `IMAGES_BUCKET` | (vacío) | Bucket de fotos de anchetas; vacío = la API no acepta fotos |
+| `IMAGES_BUCKET` | (vacío) | Bucket de fotos de anchetas, logo y portada; vacío = la API no acepta fotos |
 | `IMAGES_DIR` | (vacío) | Solo desarrollo: carpeta local para las fotos si no hay `IMAGES_BUCKET` |
 | `MP_ACCESS_TOKEN` | (vacío) | Access token de Mercado Pago; vacío = no se cobra en línea. Es secreto: solo en `.env` o Secret Manager |
 | `PUBLIC_URL` | (vacío) | URL del sitio, obligatoria con `MP_ACCESS_TOKEN`: URLs de regreso del checkout y del webhook |

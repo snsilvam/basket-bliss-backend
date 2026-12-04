@@ -2,6 +2,8 @@ package anchetas
 
 import (
 	"context"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,14 +15,21 @@ type productLister interface {
 	List(ctx context.Context, merchantID string) ([]products.Product, error)
 }
 
+// SoldCounter dice cuántas unidades de cada ancheta están en órdenes ya pagadas. Lo
+// implementa orders.Repository; se declara aquí para no importar orders (que importa anchetas).
+type SoldCounter interface {
+	SoldByAncheta(ctx context.Context, merchantID string) (map[string]int, error)
+}
+
 type Service struct {
 	repo     *Repository
 	products productLister
-	images   ImageStore // nil si no hay bucket configurado: no se pueden subir fotos
+	images   ImageStore  // nil si no hay bucket configurado: no se pueden subir fotos
+	sold     SoldCounter // nil: Sold queda en cero
 }
 
-func NewService(repo *Repository, products productLister, images ImageStore) *Service {
-	return &Service{repo: repo, products: products, images: images}
+func NewService(repo *Repository, products productLister, images ImageStore, sold SoldCounter) *Service {
+	return &Service{repo: repo, products: products, images: images, sold: sold}
 }
 
 // Create es el flujo 2: registrar una ancheta con productos que ya existen.
@@ -34,6 +43,10 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 	}
 	if len(in.Items) == 0 {
 		return Ancheta{}, apperr.Invalid("la ancheta debe tener al menos un producto")
+	}
+	occasions, err := normalizeOccasions(in.Occasions)
+	if err != nil {
+		return Ancheta{}, err
 	}
 
 	stock, names, err := s.stockByProduct(ctx, merchantID)
@@ -63,6 +76,7 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 		Description: strings.TrimSpace(in.Description),
 		Price:       in.Price,
 		Items:       items,
+		Occasions:   occasions,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
@@ -73,21 +87,67 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 	return a, nil
 }
 
+// Update cambia las ocasiones de una ancheta ya registrada y la devuelve como la lista.
+func (s *Service) Update(ctx context.Context, merchantID, anchetaID string, in UpdateInput) (Ancheta, error) {
+	if in.Occasions == nil {
+		return Ancheta{}, apperr.Invalid("no hay nada que cambiar: envía occasions")
+	}
+	occasions, err := normalizeOccasions(*in.Occasions)
+	if err != nil {
+		return Ancheta{}, err
+	}
+	if err := s.repo.SetOccasions(ctx, merchantID, anchetaID, occasions); err != nil {
+		return Ancheta{}, err
+	}
+	a, err := s.repo.Get(ctx, merchantID, anchetaID)
+	if err != nil {
+		return Ancheta{}, err
+	}
+	list := []Ancheta{a}
+	if err := s.decorate(ctx, merchantID, list); err != nil {
+		return Ancheta{}, err
+	}
+	return list[0], nil
+}
+
 // List es el flujo 4: ver las anchetas en venta con su disponibilidad actual.
 func (s *Service) List(ctx context.Context, merchantID string) ([]Ancheta, error) {
 	list, err := s.repo.List(ctx, merchantID)
 	if err != nil {
 		return nil, err
 	}
-	stock, _, err := s.stockByProduct(ctx, merchantID)
-	if err != nil {
+	if err := s.decorate(ctx, merchantID, list); err != nil {
 		return nil, err
 	}
+	return list, nil
+}
+
+// decorate llena lo que se calcula al responder: disponibilidad, vendidas y URLs de las fotos.
+func (s *Service) decorate(ctx context.Context, merchantID string, list []Ancheta) error {
+	stock, _, err := s.stockByProduct(ctx, merchantID)
+	if err != nil {
+		return err
+	}
+	sold := s.soldByAncheta(ctx, merchantID)
 	for i := range list {
 		list[i].Available = available(list[i].Items, stock)
+		list[i].Sold = sold[list[i].ID]
 		s.withImageURLs(merchantID, &list[i])
 	}
-	return list, nil
+	return nil
+}
+
+// soldByAncheta no hace fallar la lista: sin el conteo, la Tienda solo no muestra "vendidas".
+func (s *Service) soldByAncheta(ctx context.Context, merchantID string) map[string]int {
+	if s.sold == nil {
+		return nil
+	}
+	sold, err := s.sold.SoldByAncheta(ctx, merchantID)
+	if err != nil {
+		slog.Warn("no se pudieron contar las anchetas vendidas", "merchantId", merchantID, "err", err)
+		return nil
+	}
+	return sold
 }
 
 func (s *Service) stockByProduct(ctx context.Context, merchantID string) (stock map[string]int, names map[string]string, err error) {
@@ -102,6 +162,25 @@ func (s *Service) stockByProduct(ctx context.Context, merchantID string) (stock 
 		names[p.ID] = p.Name
 	}
 	return stock, names, nil
+}
+
+// normalizeOccasions valida las claves, quita repetidas y las deja en el orden de Occasions.
+func normalizeOccasions(in []string) ([]string, error) {
+	want := make(map[string]bool, len(in))
+	for _, o := range in {
+		o = strings.TrimSpace(o)
+		if !slices.Contains(Occasions, o) {
+			return nil, apperr.Invalid("ocasión desconocida %q; usa una de: %s", o, strings.Join(Occasions, ", "))
+		}
+		want[o] = true
+	}
+	out := make([]string, 0, len(want))
+	for _, o := range Occasions {
+		if want[o] {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }
 
 // available devuelve cuántas anchetas completas alcanzan con el stock: el mínimo de stock/cantidad.

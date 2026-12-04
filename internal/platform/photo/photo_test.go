@@ -1,8 +1,8 @@
-package anchetas
+package photo
 
 import "testing"
 
-func TestDetectImage(t *testing.T) {
+func TestDetect(t *testing.T) {
 	tests := []struct {
 		name string
 		head string
@@ -18,9 +18,9 @@ func TestDetectImage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, ext, ok := detectImage([]byte(tt.head))
+			_, ext, ok := Detect([]byte(tt.head))
 			if ok != tt.ok || ext != tt.ext {
-				t.Errorf("detectImage() = (%q, %v), want (%q, %v)", ext, ok, tt.ext, tt.ok)
+				t.Errorf("Detect() = (%q, %v), want (%q, %v)", ext, ok, tt.ext, tt.ok)
 			}
 		})
 	}

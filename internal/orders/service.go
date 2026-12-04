@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"basket-bliss-backend/internal/platform/apperr"
 	"basket-bliss-backend/internal/platform/mercadopago"
@@ -39,7 +40,11 @@ func (s *Service) Create(ctx context.Context, merchantID, customerID string, in 
 	if in.Quantity < 1 || in.Quantity > maxQuantity {
 		return Order{}, apperr.Invalid("la cantidad debe estar entre 1 y %d", maxQuantity)
 	}
-	return s.repo.Purchase(ctx, merchantID, customerID, in.AnchetaID, in.Quantity, time.Now().UTC())
+	in.GiftMessage = strings.TrimSpace(in.GiftMessage)
+	if utf8.RuneCountInString(in.GiftMessage) > MaxGiftMessage {
+		return Order{}, apperr.Invalid("la dedicatoria no puede tener más de %d caracteres", MaxGiftMessage)
+	}
+	return s.repo.Purchase(ctx, merchantID, customerID, in, time.Now().UTC())
 }
 
 // Checkout prepara el pago de una orden pendiente del customer y devuelve la URL de Mercado

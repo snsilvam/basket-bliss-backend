@@ -3,6 +3,7 @@ package orders
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"basket-bliss-backend/internal/platform/apperr"
@@ -78,6 +79,11 @@ func TestRejectsBeforeDatabase(t *testing.T) {
 		}},
 		{"compra con cantidad cero", func() error {
 			_, err := svc.Create(context.Background(), "m1", "c1", CreateInput{AnchetaID: "a1"})
+			return err
+		}},
+		{"dedicatoria demasiado larga", func() error {
+			long := strings.Repeat("ñ", MaxGiftMessage+1)
+			_, err := svc.Create(context.Background(), "m1", "c1", CreateInput{AnchetaID: "a1", Quantity: 1, GiftMessage: long})
 			return err
 		}},
 	}

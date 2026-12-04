@@ -16,6 +16,12 @@ const (
 // Flow es el orden de los estados: el merchant avanza un paso o regresa uno.
 var Flow = []string{StatusPendingPayment, StatusPaid, StatusInProgress, StatusInTransit, StatusDelivered}
 
+// PaidStatuses son los estados de una orden ya pagada: cuentan como vendidas.
+var PaidStatuses = []string{StatusPaid, StatusInProgress, StatusInTransit, StatusDelivered}
+
+// MaxGiftMessage es el largo máximo de la dedicatoria, en caracteres.
+const MaxGiftMessage = 300
+
 // labels son los nombres que ve el usuario; se usan en los mensajes de error.
 var labels = map[string]string{
 	StatusPendingPayment: "Pendiente de pago",
@@ -36,7 +42,8 @@ type Order struct {
 	UnitPrice     int64          `json:"unitPrice" firestore:"unitPrice"`
 	Total         int64          `json:"total" firestore:"total"`
 	Status        string         `json:"status" firestore:"status"`
-	PaymentID     string         `json:"paymentId,omitempty" firestore:"paymentId,omitempty"` // pago de Mercado Pago que la pagó
+	GiftMessage   string         `json:"giftMessage,omitempty" firestore:"giftMessage,omitempty"` // dedicatoria para la tarjeta
+	PaymentID     string         `json:"paymentId,omitempty" firestore:"paymentId,omitempty"`     // pago de Mercado Pago que la pagó
 	History       []StatusChange `json:"history" firestore:"history"`
 	CreatedAt     time.Time      `json:"createdAt" firestore:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt" firestore:"updatedAt"`
@@ -49,8 +56,9 @@ type StatusChange struct {
 }
 
 type CreateInput struct {
-	AnchetaID string `json:"anchetaId"`
-	Quantity  int    `json:"quantity"`
+	AnchetaID   string `json:"anchetaId"`
+	Quantity    int    `json:"quantity"`
+	GiftMessage string `json:"giftMessage"` // opcional
 }
 
 type UpdateStatusInput struct {

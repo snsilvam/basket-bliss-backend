@@ -25,7 +25,9 @@ func NewRepository(db *firestore.Client) *Repository {
 // Purchase hace la compra en una sola transacción: comprueba el stock de cada
 // producto de la ancheta, lo descuenta y crea la orden. Si dos compras compiten
 // por el mismo stock, Firestore reintenta la transacción y no hay sobreventa.
-func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anchetaID string, qty int, now time.Time) (Order, error) {
+// in ya viene validado por el servicio.
+func (r *Repository) Purchase(ctx context.Context, merchantID, customerID string, in CreateInput, now time.Time) (Order, error) {
+	anchetaID, qty := in.AnchetaID, in.Quantity
 	var order Order
 	err := r.db.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		// En una transacción de Firestore todas las lecturas van antes que las escrituras.
@@ -95,6 +97,7 @@ func (r *Repository) Purchase(ctx context.Context, merchantID, customerID, anche
 			UnitPrice:     a.Price,
 			Total:         a.Price * int64(qty),
 			Status:        StatusPendingPayment,
+			GiftMessage:   in.GiftMessage,
 			History:       []StatusChange{{Status: StatusPendingPayment, At: now}},
 			CreatedAt:     now,
 			UpdatedAt:     now,
@@ -156,6 +159,30 @@ func (r *Repository) MarkPaid(ctx context.Context, merchantID, orderID, paymentI
 			{Path: "history", Value: append(o.History, StatusChange{Status: StatusPaid, At: now})},
 		})
 	})
+}
+
+// SoldByAncheta suma, por ancheta, las unidades de las órdenes ya pagadas. Lee solo los dos
+// campos que necesita; el filtro por status usa el índice automático de un campo.
+func (r *Repository) SoldByAncheta(ctx context.Context, merchantID string) (map[string]int, error) {
+	docs, err := database.Orders(r.db, merchantID).
+		Where("status", "in", PaidStatuses).
+		Select("anchetaId", "quantity").
+		Documents(ctx).GetAll()
+	if err != nil {
+		return nil, err
+	}
+	sold := make(map[string]int)
+	for _, d := range docs {
+		var o struct {
+			AnchetaID string `firestore:"anchetaId"`
+			Quantity  int    `firestore:"quantity"`
+		}
+		if err := d.DataTo(&o); err != nil {
+			return nil, err
+		}
+		sold[o.AnchetaID] += o.Quantity
+	}
+	return sold, nil
 }
 
 // List devuelve todas las órdenes del merchant, de la más reciente a la más antigua.

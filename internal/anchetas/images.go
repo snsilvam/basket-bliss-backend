@@ -1,44 +1,21 @@
 package anchetas
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"io"
 	"log/slog"
-	"net/http"
 	"slices"
 
 	"basket-bliss-backend/internal/platform/apperr"
+	"basket-bliss-backend/internal/platform/photo"
 )
 
-const (
-	MaxImageBytes    = 5 << 20 // 5 MB por foto
-	MaxImagesPerItem = 6
-	sniffLen         = 512 // lo que lee http.DetectContentType
-)
+const MaxImagesPerItem = 6
 
 // ImageStore es donde viven los archivos de las fotos (un bucket de Cloud Storage).
-type ImageStore interface {
-	Put(ctx context.Context, object, contentType string, r io.Reader) error
-	Delete(ctx context.Context, object string) error
-	URL(object string) string
-}
-
-// Tipos aceptados según los primeros bytes del archivo, no según lo que diga el cliente.
-var imageExt = map[string]string{
-	"image/jpeg": ".jpg",
-	"image/png":  ".png",
-	"image/webp": ".webp",
-}
-
-// detectImage mira los primeros bytes del archivo y dice si es una foto aceptada.
-func detectImage(head []byte) (contentType, ext string, ok bool) {
-	contentType = http.DetectContentType(head)
-	ext, ok = imageExt[contentType]
-	return contentType, ext, ok
-}
+type ImageStore = photo.Store
 
 func imageObject(merchantID, anchetaID, imageID string) string {
 	return "merchants/" + merchantID + "/anchetas/" + anchetaID + "/" + imageID
@@ -57,20 +34,14 @@ func (s *Service) AddImage(ctx context.Context, merchantID, anchetaID string, fi
 		return Image{}, apperr.Invalid("la ancheta ya tiene %d fotos, el máximo", MaxImagesPerItem)
 	}
 
-	head := make([]byte, sniffLen)
-	n, err := io.ReadFull(file, head)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	contentType, ext, body, err := photo.Read(file)
+	if err != nil {
 		return Image{}, err
-	}
-	head = head[:n]
-	contentType, ext, ok := detectImage(head)
-	if !ok {
-		return Image{}, apperr.Invalid("la foto debe ser JPG, PNG o WebP")
 	}
 
 	imageID := rand.Text() + ext
 	object := imageObject(merchantID, anchetaID, imageID)
-	if err := s.images.Put(ctx, object, contentType, io.MultiReader(bytes.NewReader(head), file)); err != nil {
+	if err := s.images.Put(ctx, object, contentType, body); err != nil {
 		return Image{}, err
 	}
 	if err := s.repo.AddImage(ctx, merchantID, anchetaID, imageID); err != nil {

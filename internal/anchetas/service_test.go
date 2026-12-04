@@ -1,6 +1,25 @@
 package anchetas
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestNormalizeOccasions(t *testing.T) {
+	got, err := normalizeOccasions([]string{"navidad", " cumpleanos", "navidad"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"cumpleanos", "navidad"}; !slices.Equal(got, want) {
+		t.Errorf("normalizeOccasions() = %v, quería %v (sin repetidas y en el orden de Occasions)", got, want)
+	}
+	if got, err := normalizeOccasions(nil); err != nil || len(got) != 0 {
+		t.Errorf("sin ocasiones = (%v, %v), quería lista vacía", got, err)
+	}
+	if _, err := normalizeOccasions([]string{"halloween"}); err == nil {
+		t.Error("aceptó una ocasión que no está en la lista")
+	}
+}
 
 func TestAvailable(t *testing.T) {
 	stock := map[string]int{"vino": 5, "queso": 9, "pan": 0}

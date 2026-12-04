@@ -115,6 +115,75 @@ paths:
               schema: { $ref: '#/components/schemas/Merchant' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [Merchants]
+      summary: Editar la portada de la tienda
+      operationId: updateMerchant
+      description: >-
+        Solo el merchant dueño. Cambia el eslogan y el WhatsApp que ven los customers en la
+        Tienda. Un campo ausente no se toca; vacío lo borra. El WhatsApp se guarda solo con
+        dígitos y debe llevar el indicativo del país.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMerchant' }
+            example: { tagline: Anchetas hechas a mano para cada ocasión, whatsapp: '57 300 123 4567' }
+      responses:
+        '200':
+          description: Merchant actualizado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/branding/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - name: kind
+        in: path
+        required: true
+        description: Qué foto de la tienda.
+        schema: { type: string, enum: [logo, cover] }
+    put:
+      tags: [Merchants]
+      summary: Subir el logo o la portada de la tienda
+      operationId: setMerchantImage
+      description: >-
+        Solo el merchant dueño. JPG, PNG o WebP de hasta 5 MB. Reemplaza la foto anterior y
+        borra su archivo. La URL aparece en `logoUrl` o `coverUrl`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: Foto guardada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Merchants]
+      summary: Quitar el logo o la portada de la tienda
+      operationId: removeMerchantImage
+      description: Solo el merchant dueño. Borra también el archivo.
+      responses:
+        '200':
+          description: Foto quitada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/merchants/{merchantId}/products:
     parameters:
       - $ref: '#/components/parameters/MerchantId'
@@ -199,7 +268,9 @@ paths:
       tags: [Anchetas]
       summary: Listar anchetas y disponibilidad
       operationId: listAnchetas
-      description: '`available` es el máximo de unidades armables según el stock actual de sus productos.'
+      description: >-
+        `available` es el máximo de unidades armables según el stock actual de sus productos;
+        `sold`, las unidades en órdenes ya pagadas (Pagada en adelante).
       responses:
         '200':
           description: Anchetas ordenadas por fecha de creación ascendente.
@@ -208,6 +279,30 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Ancheta' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/anchetas/{anchetaId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - $ref: '#/components/parameters/AnchetaId'
+    patch:
+      tags: [Anchetas]
+      summary: Cambiar las ocasiones de una ancheta
+      operationId: updateAncheta
+      description: Solo el merchant dueño. Reemplaza la lista de ocasiones (vacía las quita todas).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAncheta' }
+            example: { occasions: [cumpleanos, agradecimiento] }
+      responses:
+        '200':
+          description: Ancheta actualizada, con disponibilidad, vendidas y fotos.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ancheta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
   /api/merchants/{merchantId}/anchetas/{anchetaId}/images:
     parameters:
@@ -361,7 +456,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateOrder' }
-            example: { anchetaId: ancheta789, quantity: 1 }
+            example: { anchetaId: ancheta789, quantity: 1, giftMessage: '¡Feliz cumpleaños, mamá!' }
       responses:
         '201':
           description: Compra creada y stock descontado.
@@ -379,6 +474,7 @@ paths:
                 unitPrice: 85000
                 total: 85000
                 status: pending_payment
+                giftMessage: ¡Feliz cumpleaños, mamá!
                 history:
                   - { status: pending_payment, at: '2026-11-27T16:00:00Z' }
                 createdAt: '2026-11-27T16:00:00Z'
@@ -591,12 +687,21 @@ components:
         name: { type: string, minLength: 1, description: Nombre no vacío. El email sale de la sesión. }
     Merchant:
       type: object
-      required: [id, name, email, createdAt]
+      required: [id, name, email, tagline, whatsapp, logoUrl, coverUrl, createdAt]
       properties:
         id: { type: string }
         name: { type: string }
         email: { type: string, format: email }
+        tagline: { type: string, description: Frase corta bajo el nombre en la Tienda. Vacío si no tiene. }
+        whatsapp: { type: string, description: 'Solo dígitos, con indicativo (573001234567). Vacío si no tiene.' }
+        logoUrl: { type: string, description: URL pública del logo. Vacío si no tiene. }
+        coverUrl: { type: string, description: URL pública de la foto de portada. Vacío si no tiene. }
         createdAt: { type: string, format: date-time }
+    UpdateMerchant:
+      type: object
+      properties:
+        tagline: { type: string, maxLength: 120 }
+        whatsapp: { type: string, description: 'Con indicativo del país; acepta espacios, guiones, paréntesis y "+".' }
     CreateProduct:
       type: object
       required: [name, price, stock]
@@ -624,6 +729,20 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/AnchetaItemInput' }
+        occasions:
+          type: array
+          items: { $ref: '#/components/schemas/Occasion' }
+    UpdateAncheta:
+      type: object
+      required: [occasions]
+      properties:
+        occasions:
+          type: array
+          items: { $ref: '#/components/schemas/Occasion' }
+    Occasion:
+      type: string
+      enum: [cumpleanos, amor-amistad, dia-madre, dia-padre, navidad, aniversario, agradecimiento]
+      description: Ocasión de la ancheta; la Tienda las muestra como filtros.
     AnchetaItemInput:
       type: object
       required: [productId, quantity]
@@ -632,7 +751,7 @@ components:
         quantity: { type: integer, minimum: 1 }
     Ancheta:
       type: object
-      required: [id, name, description, price, items, createdAt, available, images]
+      required: [id, name, description, price, items, occasions, createdAt, available, sold, images]
       properties:
         id: { type: string }
         name: { type: string }
@@ -642,7 +761,12 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AnchetaItem' }
         createdAt: { type: string, format: date-time }
+        occasions:
+          type: array
+          description: En el orden de Occasion. Puede venir null en anchetas sin ocasiones.
+          items: { $ref: '#/components/schemas/Occasion' }
         available: { type: integer, minimum: 0, description: Unidades armables con el stock actual. }
+        sold: { type: integer, minimum: 0, description: Unidades en órdenes ya pagadas. }
         images:
           type: array
           description: Fotos en orden de subida; la primera es la portada.
@@ -674,6 +798,7 @@ components:
       properties:
         anchetaId: { type: string, minLength: 1 }
         quantity: { type: integer, minimum: 1, maximum: 100 }
+        giftMessage: { type: string, maxLength: 300, description: Dedicatoria opcional para la tarjeta. }
     UpdateOrderStatus:
       type: object
       required: [status]
@@ -711,6 +836,9 @@ components:
         paymentId:
           type: string
           description: ID del pago de Mercado Pago que la pagó. No viene si se marcó pagada a mano.
+        giftMessage:
+          type: string
+          description: Dedicatoria que escribió el customer. No viene si no escribió ninguna.
         history:
           type: array
           description: Cambios de estado, del más antiguo al más reciente. El primero es la compra.
