@@ -1,8 +1,13 @@
 package anchetas
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
+
+	"basket-bliss-backend/internal/products"
 )
 
 func TestNormalizeOccasions(t *testing.T) {
@@ -41,5 +46,28 @@ func TestAvailable(t *testing.T) {
 				t.Errorf("available() = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+type fakeProducts []products.Product
+
+func (f fakeProducts) List(context.Context, string) ([]products.Product, error) { return f, nil }
+
+// Una ancheta creada antes de que existieran las ocasiones no trae el campo en Firestore. En el
+// JSON las listas deben ir como [] y no null: la Tienda las recorre sin revisar.
+func TestDecorateNeverSendsNullLists(t *testing.T) {
+	s := &Service{products: fakeProducts{}}
+	list := []Ancheta{{ID: "a1", Name: "Vieja"}}
+	if err := s.decorate(context.Background(), "m1", list); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(list[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"occasions":[]`, `"images":[]`} {
+		if !strings.Contains(string(body), field) {
+			t.Errorf("el JSON no trae %s: %s", field, body)
+		}
 	}
 }

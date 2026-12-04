@@ -130,6 +130,10 @@ func (s *Service) decorate(ctx context.Context, merchantID string, list []Anchet
 	}
 	sold := s.soldByAncheta(ctx, merchantID)
 	for i := range list {
+		// Las anchetas sin ocasiones no tienen el campo en Firestore; en el JSON van como [] y no null.
+		if list[i].Occasions == nil {
+			list[i].Occasions = []string{}
+		}
 		list[i].Available = available(list[i].Items, stock)
 		list[i].Sold = sold[list[i].ID]
 		s.withImageURLs(merchantID, &list[i])
