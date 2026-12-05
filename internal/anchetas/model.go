@@ -15,6 +15,7 @@ type Ancheta struct {
 	Name        string    `json:"name" firestore:"name"`
 	Description string    `json:"description" firestore:"description"`
 	Price       int64     `json:"price" firestore:"price"` // en pesos, sin decimales
+	Status      string    `json:"status" firestore:"status"`
 	Items       []Item    `json:"items" firestore:"items"`
 	CreatedAt   time.Time `json:"createdAt" firestore:"createdAt"`
 
@@ -62,10 +63,16 @@ type CreateInput struct {
 	Price       int64       `json:"price"`
 	Items       []ItemInput `json:"items"`
 	Occasions   []string    `json:"occasions"`
+	// Status es published (por defecto) o draft. Un borrador no se ve en la Tienda ni se puede comprar.
+	Status string `json:"status"`
 }
 
-// UpdateInput cambia una ancheta ya registrada. Por ahora solo sus ocasiones; un campo
+// UpdateInput cambia una ancheta ya registrada: sus ocasiones y/o su estado. Un campo
 // ausente (nil) no se toca.
 type UpdateInput struct {
 	Occasions *[]string `json:"occasions"`
+	Status    *string   `json:"status"`
 }
+
+const StatusPublished = "published"
+const StatusDraft = "draft"

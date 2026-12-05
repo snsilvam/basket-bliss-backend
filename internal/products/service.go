@@ -42,3 +42,10 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 func (s *Service) List(ctx context.Context, merchantID string) ([]Product, error) {
 	return s.repo.List(ctx, merchantID)
 }
+
+func (s *Service) Delete(ctx context.Context, merchantID, productID string) error {
+	if _, err := s.merchants.Get(ctx, merchantID); err != nil {
+		return err
+	}
+	return s.repo.Delete(ctx, merchantID, productID)
+}
