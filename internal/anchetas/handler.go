@@ -19,9 +19,23 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/merchants/{merchantId}/anchetas", h.create)
 	mux.HandleFunc("GET /api/merchants/{merchantId}/anchetas", h.list)
+	mux.HandleFunc("DELETE /api/merchants/{merchantId}/anchetas/{anchetaId}", h.delete)
 	mux.HandleFunc("PATCH /api/merchants/{merchantId}/anchetas/{anchetaId}", h.update)
 	mux.HandleFunc("POST /api/merchants/{merchantId}/anchetas/{anchetaId}/images", h.addImage)
 	mux.HandleFunc("DELETE /api/merchants/{merchantId}/anchetas/{anchetaId}/images/{imageId}", h.removeImage)
+}
+
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	anchetaID := r.PathValue("anchetaId")
+	if !web.ValidID(anchetaID) {
+		web.Error(w, r, apperr.Invalid("ID de ancheta inválido"))
+		return
+	}
+	if err := h.svc.Delete(r.Context(), r.PathValue("merchantId"), anchetaID); err != nil {
+		web.Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

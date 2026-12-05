@@ -59,6 +59,14 @@ func (r *Repository) Get(ctx context.Context, merchantID, anchetaID string) (Anc
 	return a, nil
 }
 
+func (r *Repository) Delete(ctx context.Context, merchantID, anchetaID string) error {
+	_, err := database.Anchetas(r.db, merchantID).Doc(anchetaID).Delete(ctx)
+	if database.IsNotFound(err) {
+		return apperr.NotFound("la ancheta %q no existe", anchetaID)
+	}
+	return err
+}
+
 // Update aplica los cambios a la ancheta (por ejemplo occasions y status).
 func (r *Repository) Update(ctx context.Context, merchantID, anchetaID string, updates []firestore.Update) error {
 	_, err := database.Anchetas(r.db, merchantID).Doc(anchetaID).Update(ctx, updates)

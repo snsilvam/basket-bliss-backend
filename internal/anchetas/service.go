@@ -142,6 +142,24 @@ func (s *Service) List(ctx context.Context, merchantID string) ([]Ancheta, error
 	return list, nil
 }
 
+// Delete elimina la ancheta y sus fotos registradas. Las fotos se borran primero
+// para conservar la ancheta si el bucket no está disponible; la operación es
+// reintentable porque Delete del Store es idempotente.
+func (s *Service) Delete(ctx context.Context, merchantID, anchetaID string) error {
+	a, err := s.repo.Get(ctx, merchantID, anchetaID)
+	if err != nil {
+		return err
+	}
+	if s.images != nil {
+		for _, imageID := range a.ImageIDs {
+			if err := s.images.Delete(ctx, imageObject(merchantID, anchetaID, imageID)); err != nil {
+				return err
+			}
+		}
+	}
+	return s.repo.Delete(ctx, merchantID, anchetaID)
+}
+
 // decorate llena lo que se calcula al responder: disponibilidad, vendidas y URLs de las fotos.
 func (s *Service) decorate(ctx context.Context, merchantID string, list []Ancheta) error {
 	stock, _, err := s.stockByProduct(ctx, merchantID)
