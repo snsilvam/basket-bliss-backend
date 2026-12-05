@@ -1,12 +1,8 @@
 package orders
 
 import (
-	"errors"
-	"log/slog"
 	"net/http"
 
-	"basket-bliss-backend/internal/platform/apperr"
-	"basket-bliss-backend/internal/platform/mercadopago"
 	"basket-bliss-backend/internal/platform/web"
 )
 
@@ -35,30 +31,6 @@ func (h *Handler) checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	web.JSON(w, http.StatusOK, map[string]string{"url": url})
-}
-
-// PaymentWebhook recibe los avisos de Mercado Pago en mercadopago.WebhookPath. Va fuera de
-// authn.Require porque Mercado Pago no manda token de Firebase. Es seguro: ConfirmPayment no le
-// cree al aviso, solo usa el ID para consultar el pago con el access token.
-//
-// Responde 200 a lo que no se arregla reintentando (avisos que no son de pagos, pagos ajenos o
-// que no cuadran con la orden; estos quedan en el log) y 500 si falló Mercado Pago o Firestore,
-// para que Mercado Pago vuelva a avisar.
-func (h *Handler) PaymentWebhook(w http.ResponseWriter, r *http.Request) {
-	id, ok := mercadopago.PaymentID(r)
-	if !ok {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if err := h.svc.ConfirmPayment(r.Context(), id); err != nil {
-		var ae *apperr.Error
-		if !errors.As(err, &ae) {
-			web.Error(w, r, err)
-			return
-		}
-		slog.Warn("aviso de Mercado Pago sin efecto", "paymentId", id, "reason", ae.Message)
-	}
-	w.WriteHeader(http.StatusOK)
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

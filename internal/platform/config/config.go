@@ -26,8 +26,11 @@ type Config struct {
 	// MercadoPagoToken es el access token de la cuenta de Mercado Pago que recibe los pagos.
 	// Vacío = la API arranca pero no cobra en línea: el merchant marca las órdenes pagadas a mano.
 	MercadoPagoToken string
+	// MercadoPagoWebhookSecret es la clave secreta de los webhooks de Mercado Pago (Tus
+	// integraciones → Webhooks). Vacía = el webhook rechaza todos los avisos.
+	MercadoPagoWebhookSecret string
 	// PublicURL es la URL pública del sitio (Firebase Hosting). De ahí salen las URLs de
-	// regreso del checkout y la del webhook de Mercado Pago. Obligatoria con MercadoPagoToken.
+	// regreso del checkout. Obligatoria con MercadoPagoToken.
 	PublicURL string
 }
 
@@ -73,15 +76,16 @@ func LoadDotEnv(path string) error {
 
 func Load() Config {
 	return Config{
-		Host:              os.Getenv("HOST"),
-		Port:              getenv("PORT", "8080"),
-		ProjectID:         os.Getenv("GCP_PROJECT_ID"),
-		DatabaseID:        getenv("FIRESTORE_DATABASE_ID", "(default)"),
-		FirebaseProjectID: getenv("FIREBASE_PROJECT_ID", os.Getenv("GCP_PROJECT_ID")),
-		ImagesBucket:      os.Getenv("IMAGES_BUCKET"),
-		ImagesDir:         os.Getenv("IMAGES_DIR"),
-		MercadoPagoToken:  os.Getenv("MP_ACCESS_TOKEN"),
-		PublicURL:         os.Getenv("PUBLIC_URL"),
+		Host:                     os.Getenv("HOST"),
+		Port:                     getenv("PORT", "8080"),
+		ProjectID:                os.Getenv("GCP_PROJECT_ID"),
+		DatabaseID:               getenv("FIRESTORE_DATABASE_ID", "(default)"),
+		FirebaseProjectID:        getenv("FIREBASE_PROJECT_ID", os.Getenv("GCP_PROJECT_ID")),
+		ImagesBucket:             os.Getenv("IMAGES_BUCKET"),
+		ImagesDir:                os.Getenv("IMAGES_DIR"),
+		MercadoPagoToken:         os.Getenv("MP_ACCESS_TOKEN"),
+		MercadoPagoWebhookSecret: os.Getenv("MP_WEBHOOK_SECRET"),
+		PublicURL:                os.Getenv("PUBLIC_URL"),
 	}
 }
 

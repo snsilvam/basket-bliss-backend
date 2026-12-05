@@ -77,15 +77,19 @@ func run() error {
 
 	// Pagos en línea con Mercado Pago (Checkout Pro). Sin token, el merchant marca los pagos a mano.
 	var payments orders.Payments
+	var mp *mercadopago.Client
 	if cfg.MercadoPagoToken != "" {
 		if cfg.PublicURL == "" {
-			return errors.New("MP_ACCESS_TOKEN necesita PUBLIC_URL (la URL del sitio) para las URLs de regreso y el webhook")
+			return errors.New("MP_ACCESS_TOKEN necesita PUBLIC_URL (la URL del sitio) para las URLs de regreso del checkout")
 		}
-		mp, err := mercadopago.New(cfg.MercadoPagoToken, cfg.PublicURL)
+		mp, err = mercadopago.New(cfg.MercadoPagoToken, cfg.MercadoPagoWebhookSecret, cfg.PublicURL)
 		if err != nil {
 			return fmt.Errorf("configurando Mercado Pago: %w", err)
 		}
 		payments = mp
+		if cfg.MercadoPagoWebhookSecret == "" {
+			slog.Warn("MP_WEBHOOK_SECRET vacío: el webhook rechaza todos los avisos (401) y las órdenes no pasan solas a Pagada")
+		}
 	} else {
 		slog.Warn("MP_ACCESS_TOKEN vacío: no se cobra en línea; el merchant marca las órdenes pagadas a mano")
 	}
@@ -98,15 +102,16 @@ func run() error {
 	customerSvc := customers.NewService(customers.NewRepository(db))
 	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
 	orderSvc := orders.NewService(orders.NewRepository(db), payments)
-	orderHandler := orders.NewHandler(orderSvc)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		web.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	// Avisos de pago de Mercado Pago: sin token de Firebase, así que van fuera de authn.Require.
-	// El handler no le cree al aviso; consulta el pago en Mercado Pago (ver orders.PaymentWebhook).
-	mux.HandleFunc("POST "+mercadopago.WebhookPath, orderHandler.PaymentWebhook)
+	// Los protege la firma (x-signature) y, además, el pago se consulta en Mercado Pago.
+	if mp != nil {
+		mux.HandleFunc("POST "+mercadopago.WebhookPath, mp.Webhook(orderSvc.ConfirmPayment))
+	}
 	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
 	})
@@ -132,7 +137,7 @@ func run() error {
 	products.NewHandler(productSvc).Register(api)
 	anchetas.NewHandler(anchetaSvc).Register(api)
 	customers.NewHandler(customerSvc).Register(api)
-	orderHandler.Register(api)
+	orders.NewHandler(orderSvc).Register(api)
 	invitations.NewHandler(invitationSvc).Register(api)
 	mux.Handle("/api/", authn.Require(firebaseAuth, authn.Authorize(api)))
 	if localImages != nil {
@@ -156,6 +161,7 @@ func run() error {
 			"imagesBucket", cfg.ImagesBucket,
 			"imagesDir", cfg.ImagesDir,
 			"mercadoPago", cfg.MercadoPagoToken != "",
+			"mercadoPagoWebhookSecret", cfg.MercadoPagoWebhookSecret != "",
 			"publicURL", cfg.PublicURL,
 			"emulator", os.Getenv("FIRESTORE_EMULATOR_HOST"))
 		errCh <- srv.ListenAndServe()

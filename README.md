@@ -20,7 +20,7 @@ También: `GET .../products`, `GET .../customers`, `GET .../customers/{customerI
 (el customer ve sus compras y su estado, sin poder cambiarlo),
 `GET /api/me` (usuario y rol de la sesión) y `GET /api/health`.
 
-**Autenticación y roles:** todo `/api/` salvo `/api/health` y el webhook de Mercado Pago exige un ID token de Firebase Auth en
+**Autenticación y roles:** todo `/api/` salvo `/api/health` y el webhook de Mercado Pago (protegido por su firma) exige un ID token de Firebase Auth en
 `Authorization: Bearer <token>` (el front lo envía solo). El backend lo verifica con el
 Firebase Admin SDK usando las mismas credenciales ADC; el project ID por defecto es
 `GCP_PROJECT_ID` (se cambia con `FIREBASE_PROJECT_ID`).
@@ -54,11 +54,23 @@ en Firestore), se puede llevar a cualquiera. Cada cambio queda en `history` con 
    `external_reference = "{merchantId}/{orderId}"`, y responde `{"url": "<init_point>"}`.
 2. El front lleva al customer a esa URL. Paga en Mercado Pago (tarjeta, PSE, efectivo) y vuelve a
    `/c/shop?pago=aprobado|pendiente|rechazado`.
-3. Mercado Pago avisa a `POST /api/webhooks/mercadopago`. El aviso no lleva token de Firebase,
-   así que el backend no le cree: consulta el pago con el access token y solo si está `approved`,
-   apunta a una orden existente y es por su `total` en COP, pasa la orden de `pending_payment` a
-   `paid` y guarda `paymentId`. Si la orden ya no está en `pending_payment` no hace nada:
-   Mercado Pago repite los avisos, y un aviso tardío no debe regresar una orden que ya avanzó.
+3. Mercado Pago avisa a `POST /api/webhooks/mercadopago`, el webhook configurado en *Tus
+   integraciones → Webhooks* (evento *Pagos*). El aviso no lleva token de Firebase y pasa dos
+   controles:
+   - **Firma:** `x-signature` es un HMAC-SHA256 de `data.id`, `x-request-id` y `ts` con la clave
+     secreta de los webhooks (`MP_WEBHOOK_SECRET`), validado con `webhook.ValidateSignature` del
+     SDK. Si no cuadra, o si no hay clave configurada, responde 401 y no hace nada más. Solo se
+     usa el `data.id` firmado.
+   - **Consulta del pago:** igual no le cree al aviso. Consulta el pago con el access token y solo
+     si está `approved`, apunta a una orden existente y es por su `total` en COP, pasa la orden
+     de `pending_payment` a `paid` y guarda `paymentId`. Si la orden ya no está en
+     `pending_payment` no hace nada: Mercado Pago repite los avisos, y un aviso tardío no debe
+     regresar una orden que ya avanzó.
+
+   Las preferencias no llevan `notification_url`, a propósito. Mercado Pago solo documenta la
+   firma para el webhook del panel, y una `notification_url` en la preferencia tendría prioridad
+   sobre él. Tampoco se aplica una tolerancia por `ts`: la documentación lo muestra en segundos y
+   en milisegundos, los reintentos llegan horas después, y repetir un aviso firmado no hace daño.
 
 Si el customer cierra la pestaña, en "Mis compras" tiene **Pagar** para las órdenes pendientes
 (cada clic crea una preferencia nueva para la misma orden). Sin `MP_ACCESS_TOKEN`, `checkout`
@@ -167,7 +179,8 @@ instalación de Google Cloud CLI.
 | `IMAGES_BUCKET` | (vacío) | Bucket de fotos de anchetas, logo y portada; vacío = la API no acepta fotos |
 | `IMAGES_DIR` | (vacío) | Solo desarrollo: carpeta local para las fotos si no hay `IMAGES_BUCKET` |
 | `MP_ACCESS_TOKEN` | (vacío) | Access token de Mercado Pago; vacío = no se cobra en línea. Es secreto: solo en `.env` o Secret Manager |
-| `PUBLIC_URL` | (vacío) | URL del sitio, obligatoria con `MP_ACCESS_TOKEN`: URLs de regreso del checkout y del webhook |
+| `MP_WEBHOOK_SECRET` | (vacío) | Clave secreta de los webhooks de Mercado Pago; vacía = el webhook rechaza todo (401). Es secreta |
+| `PUBLIC_URL` | (vacío) | URL del sitio, obligatoria con `MP_ACCESS_TOKEN`: URLs de regreso del checkout |
 
 ```powershell
 go test ./...
@@ -175,10 +188,10 @@ go test ./...
 
 **Probar pagos en local:** usa el access token de prueba (*Tus integraciones → Credenciales de
 prueba*), paga con una tarjeta de prueba (en la documentación de Checkout Pro de Mercado Pago
-Colombia) y entra a Mercado Pago con un usuario de prueba comprador. Con `PUBLIC_URL=http://localhost:5173`,
-Mercado Pago no puede llamar al webhook ni regresar solo a localhost: el pago funciona, pero la
-orden no pasa sola a Pagada (márcala a mano). Para probar el flujo completo, usa el ambiente
-desplegado con el token de prueba, o un túnel https apuntando al front y esa URL en `PUBLIC_URL`.
+Colombia) y entra a Mercado Pago con un usuario de prueba comprador. Mercado Pago no llega a
+localhost: el pago funciona, pero la orden no pasa sola a Pagada (márcala a mano). Para probar el
+webhook, apunta la URL de *modo de prueba* del panel a un túnel https hacia la API y pon la clave
+secreta en `MP_WEBHOOK_SECRET`.
 
 ## Deploy
 
@@ -194,17 +207,28 @@ Flujo de ramas: rama de feature → `main` (integración) → `production` (desp
 
 El servicio corre con la cuenta `basket-bliss-backend@` (Firestore y roles de Firebase Auth) y
 recibe `GCP_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `IMAGES_BUCKET` y `PUBLIC_URL`; Cloud Run define `PORT`.
-`MP_ACCESS_TOKEN` sale del secreto `mp-access-token` de Secret Manager (`--set-secrets`): el
-deploy falla si el secreto no tiene al menos una versión. Para cargar o cambiar el token:
+`MP_ACCESS_TOKEN` y `MP_WEBHOOK_SECRET` salen de los secretos `mp-access-token` y
+`mp-webhook-secret` de Secret Manager (`--set-secrets`). El deploy falla si a alguno le falta una
+versión. Para cargarlos o cambiarlos:
 
 ```bash
 printf '%s' 'APP_USR-...' | gcloud secrets versions add mp-access-token --data-file=- --project basket-bliss-515621
+printf '%s' 'CLAVE...'    | gcloud secrets versions add mp-webhook-secret --data-file=- --project basket-bliss-515621
 ```
 
-El token nuevo se usa en el siguiente deploy (o *Run workflow*). El servicio es público
-(`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**` desde el frontend y
-Mercado Pago llama al webhook por `https://basket-bliss-515621.web.app/api/webhooks/mercadopago`; la
-API se protege sola con el ID token de Firebase. Swagger UI queda en `<url de Cloud Run>/docs`.
+Un valor nuevo se usa en la siguiente revisión de Cloud Run: un deploy, *Run workflow* o
+`gcloud run services update basket-bliss-backend --region us-central1 --revision-suffix <único>`.
+
+En *Tus integraciones → Webhooks → Configurar notificaciones*, la URL de modo productivo es
+`https://basket-bliss-backend-929680274923.us-central1.run.app/api/webhooks/mercadopago`, con el
+evento *Pagos*. Es la URL de Cloud Run directa, sin pasar por Hosting, para que los encabezados
+firmados lleguen sin intermediarios. Con *Simular notificación* del panel se comprueba la firma:
+si cuadra, la API responde 200 (el pago simulado no existe y queda en el log como "sin
+efecto"); si no, 401.
+
+El servicio es público (`--allow-unauthenticated`) porque Firebase Hosting le reenvía `/api/**`
+desde el frontend y Mercado Pago llama al webhook. La API se protege sola: el ID token de
+Firebase en `/api/` y la firma en el webhook. Swagger UI queda en `<url de Cloud Run>/docs`.
 
 - **Publicar**: `git push origin main:production`. Si el frontend depende del cambio, publica
   primero el backend.

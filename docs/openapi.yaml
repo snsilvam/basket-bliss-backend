@@ -538,18 +538,34 @@ paths:
       operationId: mercadoPagoWebhook
       security: []
       description: >-
-        Lo llama Mercado Pago, sin token de Firebase. Acepta `?type=payment&data.id=<id>` (webhook)
-        y `?topic=payment&id=<id>` (IPN). No le cree al aviso: consulta el pago en Mercado Pago y,
-        si está aprobado y es por el total de la orden de su `external_reference`, pasa la orden de
-        `pending_payment` a `paid`. Los avisos repetidos no cambian nada.
+        Lo llama Mercado Pago (webhook de Tus integraciones, evento Pagos), sin token de Firebase.
+        Primero valida `x-signature`: un HMAC-SHA256 de `data.id`, `x-request-id` y `ts` con la
+        clave secreta de los webhooks. Sin firma válida responde 401 y no hace nada. Después no le
+        cree al aviso: consulta el pago en Mercado Pago y, si está aprobado y es por el total de la
+        orden de su `external_reference`, pasa la orden de `pending_payment` a `paid`. Los avisos
+        repetidos no cambian nada.
       parameters:
-        - { name: type, in: query, schema: { type: string }, example: payment }
-        - { name: data.id, in: query, schema: { type: string }, example: '1234567890' }
+        - { name: type, in: query, required: true, schema: { type: string }, example: payment }
+        - { name: data.id, in: query, required: true, schema: { type: string }, example: '1234567890' }
+        - name: x-signature
+          in: header
+          required: true
+          schema: { type: string }
+          example: ts=1704908010,v1=618c85345248dd820d5fd456117c2ab2ef8eda45a0282ff693eac24131a5e839
+        - { name: x-request-id, in: header, required: true, schema: { type: string } }
       responses:
         '200':
           description: >-
             Aviso recibido. También para avisos que no son de pagos o que no cuadran con ninguna
             orden (quedan en el log): reintentarlos no cambiaría nada.
+        '401':
+          description: >-
+            Firma ausente o inválida, o la API no tiene la clave secreta configurada. Mercado Pago
+            reintenta; si la causa era la configuración, el aviso entra cuando se corrija.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: firma inválida }
         '500':
           description: Falló la consulta a Mercado Pago o Firestore; Mercado Pago vuelve a avisar.
   /api/merchants/{merchantId}/orders:

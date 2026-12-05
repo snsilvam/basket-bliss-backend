@@ -27,9 +27,11 @@ env:
   IMAGES_BUCKET: basket-bliss-515621-anchetas
   # Sitio público (Firebase Hosting): URLs de regreso del checkout y webhook de Mercado Pago.
   PUBLIC_URL: https://basket-bliss-515621.web.app
-  # Secreto de Secret Manager con el access token de Mercado Pago (lo crea scripts/setup-gcp.sh;
-  # el token se carga a mano, ver README). Sin una versión cargada, el deploy falla.
+  # Secretos de Secret Manager de Mercado Pago (los crea scripts/setup-gcp.sh; los valores se
+  # cargan a mano, ver README): access token y clave secreta de los webhooks. Si a alguno le
+  # falta una versión, el deploy falla.
   MP_SECRET: mp-access-token
+  MP_WEBHOOK_SECRET_NAME: mp-webhook-secret
 
 jobs:
   deploy:
@@ -86,7 +88,7 @@ jobs:
             --allow-unauthenticated \
             --port 8080 \
             --set-env-vars "^;^GCP_PROJECT_ID=$PROJECT_ID;FIRESTORE_DATABASE_ID=$FIRESTORE_DATABASE_ID;IMAGES_BUCKET=$IMAGES_BUCKET;PUBLIC_URL=$PUBLIC_URL" \
-            --set-secrets "MP_ACCESS_TOKEN=$MP_SECRET:latest"
+            --set-secrets "MP_ACCESS_TOKEN=$MP_SECRET:latest,MP_WEBHOOK_SECRET=$MP_WEBHOOK_SECRET_NAME:latest"
 
       - name: Smoke test
         run: |

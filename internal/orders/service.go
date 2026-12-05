@@ -73,9 +73,9 @@ func (s *Service) Checkout(ctx context.Context, merchantID, customerID, orderID 
 	})
 }
 
-// ConfirmPayment la llama el webhook de Mercado Pago con el ID de un pago. No confía en el
-// aviso: consulta el pago con el access token y, si está aprobado y es por el total de la
-// orden, la pasa de pending_payment a paid. Mercado Pago repite los avisos; repetirla no
+// ConfirmPayment la llama el webhook de Mercado Pago, ya con la firma validada, con el ID de un
+// pago. Tampoco confía en el aviso: consulta el pago con el access token y, si está aprobado y
+// es por el total de la orden, la pasa de pending_payment a paid. Mercado Pago repite los avisos; repetirla no
 // cambia nada.
 //
 // Los errores de apperr son definitivos (reintentar no los arregla); los demás, como Mercado

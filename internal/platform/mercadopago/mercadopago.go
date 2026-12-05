@@ -1,17 +1,17 @@
 // Package mercadopago cobra las órdenes con Checkout Pro, usando el SDK oficial de Mercado Pago.
 //
 // El customer paga en la página de Mercado Pago (init_point) y vuelve a la tienda. Mercado Pago
-// avisa de cada pago al webhook (WebhookPath); ahí el pago se vuelve a consultar con el access
-// token, así que no se confía en lo que diga el aviso.
+// avisa de cada pago al webhook (WebhookPath), configurado en Tus integraciones. El aviso pasa
+// dos controles antes de tocar una orden: su firma (x-signature) tiene que cuadrar con la clave
+// secreta de los webhooks, y el pago se vuelve a consultar con el access token, así que tampoco
+// se confía en lo que diga el aviso.
 package mercadopago
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,34 +20,40 @@ import (
 	"github.com/mercadopago/sdk-go/pkg/mperror"
 	"github.com/mercadopago/sdk-go/pkg/payment"
 	"github.com/mercadopago/sdk-go/pkg/preference"
+	"github.com/mercadopago/sdk-go/pkg/webhook"
 
 	"basket-bliss-backend/internal/platform/apperr"
+	"basket-bliss-backend/internal/platform/web"
 )
 
-// WebhookPath es donde Mercado Pago avisa de los pagos. Es público: no lleva token de Firebase.
+// WebhookPath es donde Mercado Pago avisa de los pagos. No lleva token de Firebase: lo protege
+// la firma del aviso.
 const WebhookPath = "/api/webhooks/mercadopago"
 
 // Currency es la moneda de los cobros: pesos colombianos.
 const Currency = "COP"
 
 type Client struct {
-	preferences preference.Client
-	payments    payment.Client
-	publicURL   string
+	preferences   preference.Client
+	payments      payment.Client
+	publicURL     string
+	webhookSecret string
 }
 
 // New crea el cliente con el access token de la cuenta de Mercado Pago que recibe los pagos.
-// publicURL es la URL del sitio (Firebase Hosting): de ahí salen las URLs de regreso del
-// checkout y la del webhook.
-func New(accessToken, publicURL string) (*Client, error) {
+// webhookSecret es la clave secreta de los webhooks (Tus integraciones → Webhooks); vacía, el
+// webhook rechaza todos los avisos. publicURL es la URL del sitio: de ahí salen las URLs de
+// regreso del checkout.
+func New(accessToken, webhookSecret, publicURL string) (*Client, error) {
 	cfg, err := config.New(accessToken)
 	if err != nil {
 		return nil, err
 	}
 	return &Client{
-		preferences: preference.NewClient(cfg),
-		payments:    payment.NewClient(cfg),
-		publicURL:   strings.TrimRight(publicURL, "/"),
+		preferences:   preference.NewClient(cfg),
+		payments:      payment.NewClient(cfg),
+		publicURL:     strings.TrimRight(publicURL, "/"),
+		webhookSecret: webhookSecret,
 	}, nil
 }
 
@@ -70,6 +76,9 @@ func (c *Client) CreateCheckout(ctx context.Context, in Checkout) (string, error
 	return res.InitPoint, nil
 }
 
+// preferenceRequest no lleva notification_url a propósito. Mercado Pago solo documenta la firma
+// de los avisos del webhook configurado en Tus integraciones, y una notification_url en la
+// preferencia tendría prioridad sobre ese webhook.
 func preferenceRequest(publicURL string, in Checkout) preference.Request {
 	back := publicURL + "/c/shop?pago="
 	req := preference.Request{
@@ -87,11 +96,9 @@ func preferenceRequest(publicURL string, in Checkout) preference.Request {
 			Failure: back + "rechazado",
 		},
 	}
-	// Mercado Pago no puede llamar a localhost ni regresar solo a él. En local (http) se omiten
-	// el webhook y el regreso automático: el customer vuelve con "Volver al sitio" y el merchant
-	// marca la orden pagada a mano.
+	// Mercado Pago no regresa solo a localhost: en local (http) el customer vuelve con
+	// "Volver al sitio".
 	if strings.HasPrefix(publicURL, "https://") {
-		req.NotificationURL = publicURL + WebhookPath
 		req.AutoReturn = "approved"
 	}
 	return req
@@ -127,22 +134,75 @@ func (c *Client) Payment(ctx context.Context, id int) (Payment, error) {
 	}, nil
 }
 
-// PaymentID saca el ID del pago de un aviso de Mercado Pago. Los webhooks traen
-// ?type=payment&data.id=123, y el formato anterior (IPN), ?topic=payment&id=123; si faltan en
-// la URL, se buscan en el cuerpo JSON. Los demás avisos (merchant_order, etc.) dan false.
-func PaymentID(r *http.Request) (int, bool) {
-	var body struct {
-		Type string `json:"type"`
-		Data struct {
-			ID json.Number `json:"id"` // llega como "123" o como 123
-		} `json:"data"`
-	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body)
+// Webhook atiende los avisos de Mercado Pago en WebhookPath (?type=payment&data.id=123).
+// confirm recibe el ID del pago, lo consulta y actualiza la orden.
+//
+// Responde:
+//   - 401 si la firma no es válida o no hay clave configurada. No se hace nada más. Si la causa
+//     es una clave mal configurada, Mercado Pago reintenta y el aviso entra cuando se corrija.
+//   - 200 a lo que no se arregla reintentando: avisos que no son de pagos, IDs inválidos y
+//     errores de apperr (pagos ajenos o que no cuadran). Quedan en el log.
+//   - 500 si confirm falló por otra causa (Mercado Pago o Firestore caídos), para que
+//     Mercado Pago reintente.
+func (c *Client) Webhook(confirm func(ctx context.Context, paymentID int) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		// Mercado Pago firma data.id en minúsculas. El SDK lo documenta, pero v1.14.0 no lo
+		// aplica, así que se hace aquí. Los IDs de pago son números y no cambian.
+		dataID := strings.ToLower(q.Get("data.id"))
 
-	q := r.URL.Query()
-	if cmp.Or(q.Get("type"), q.Get("topic"), body.Type) != "payment" {
-		return 0, false
+		if err := c.verifySignature(r, dataID); err != nil {
+			slog.Warn("aviso de Mercado Pago rechazado: firma inválida",
+				"reason", signatureReason(err), "requestId", r.Header.Get("x-request-id"), "dataId", dataID)
+			web.Error(w, r, apperr.Unauthorized("firma inválida"))
+			return
+		}
+
+		// Solo cuenta el data.id firmado: el ID nunca sale del cuerpo ni de otros parámetros.
+		if q.Get("type") != "payment" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		id, err := strconv.Atoi(dataID)
+		if err != nil || id <= 0 {
+			slog.Warn("aviso de pago de Mercado Pago con un ID inválido", "dataId", dataID)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		if err := confirm(r.Context(), id); err != nil {
+			var ae *apperr.Error
+			if !errors.As(err, &ae) {
+				web.Error(w, r, err)
+				return
+			}
+			slog.Warn("aviso de Mercado Pago sin efecto", "paymentId", id, "reason", ae.Message)
+		}
+		w.WriteHeader(http.StatusOK)
 	}
-	id, err := strconv.Atoi(cmp.Or(q.Get("data.id"), q.Get("id"), body.Data.ID.String()))
-	return id, err == nil && id > 0
+}
+
+var errNoWebhookSecret = errors.New("MP_WEBHOOK_SECRET no está configurada")
+
+// verifySignature valida x-signature: un HMAC-SHA256 de data.id, x-request-id y ts con la
+// clave secreta de los webhooks, comparado en tiempo constante (SDK, webhook.ValidateSignature).
+//
+// No se usa WithTolerance (vencimiento por ts). La documentación de Mercado Pago muestra ts en
+// segundos y en milisegundos, y el SDK lo toma en milisegundos, así que una tolerancia podría
+// rechazar todos los avisos buenos. Además, los reintentos pueden llegar horas después. Repetir
+// un aviso válido no hace daño: el pago se vuelve a consultar y una orden pagada no cambia.
+func (c *Client) verifySignature(r *http.Request, dataID string) error {
+	// Sin clave no hay verificación posible: con una clave vacía, cualquiera puede firmar.
+	if c.webhookSecret == "" {
+		return errNoWebhookSecret
+	}
+	return webhook.ValidateSignature(r.Header.Get("x-signature"), r.Header.Get("x-request-id"), dataID, c.webhookSecret)
+}
+
+func signatureReason(err error) string {
+	var se *webhook.SignatureError
+	if errors.As(err, &se) {
+		return string(se.Reason)
+	}
+	return err.Error()
 }

@@ -10,7 +10,8 @@
 #   - Artifact Registry "containers" (Docker, us-central1) para la imagen del backend.
 #   - basket-bliss-backend@       cuenta con la que corre la API (Firestore + Firebase Auth).
 #   - Bucket de fotos de anchetas (lectura pública; solo la API escribe).
-#   - Secreto mp-access-token (Secret Manager) que solo lee la API. El token se carga a mano.
+#   - Secretos mp-access-token y mp-webhook-secret (Secret Manager) que solo lee la API.
+#     Los valores se cargan a mano.
 #   - github-actions-cloud-run@   la usa el pipeline del backend para desplegar en Cloud Run.
 #   - github-actions-frontend@    la usa el pipeline del frontend para publicar en Firebase Hosting.
 #   - Pool "github-pool" con un provider por repo. Solo la rama production de cada repo
@@ -32,7 +33,7 @@ POOL_NAME="projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL
 
 RUNTIME_SA="basket-bliss-backend@$PROJECT_ID.iam.gserviceaccount.com"
 IMAGES_BUCKET="$PROJECT_ID-anchetas"
-MP_SECRET=mp-access-token
+MP_SECRETS=(mp-access-token mp-webhook-secret)
 BACKEND_DEPLOY_SA="github-actions-cloud-run@$PROJECT_ID.iam.gserviceaccount.com"
 FRONTEND_DEPLOY_SA="github-actions-frontend@$PROJECT_ID.iam.gserviceaccount.com"
 
@@ -122,15 +123,17 @@ gcloud storage buckets add-iam-policy-binding "gs://$IMAGES_BUCKET" \
   --member "serviceAccount:$RUNTIME_SA" --role roles/storage.objectAdmin --quiet >/dev/null
 echo "   $RUNTIME_SA → roles/storage.objectAdmin (solo este bucket)"
 
-step "Secreto del access token de Mercado Pago: $MP_SECRET"
-if exists gcloud secrets describe "$MP_SECRET" --project "$PROJECT_ID"; then
-  echo "   ya existe"
-else
-  gcloud secrets create "$MP_SECRET" --replication-policy automatic --project "$PROJECT_ID"
-fi
-gcloud secrets add-iam-policy-binding "$MP_SECRET" --project "$PROJECT_ID" \
-  --member "serviceAccount:$RUNTIME_SA" --role roles/secretmanager.secretAccessor --quiet >/dev/null
-echo "   $RUNTIME_SA → roles/secretmanager.secretAccessor (solo este secreto)"
+for secret in "${MP_SECRETS[@]}"; do
+  step "Secreto de Mercado Pago: $secret"
+  if exists gcloud secrets describe "$secret" --project "$PROJECT_ID"; then
+    echo "   ya existe"
+  else
+    gcloud secrets create "$secret" --replication-policy automatic --project "$PROJECT_ID"
+  fi
+  gcloud secrets add-iam-policy-binding "$secret" --project "$PROJECT_ID" \
+    --member "serviceAccount:$RUNTIME_SA" --role roles/secretmanager.secretAccessor --quiet >/dev/null
+  echo "   $RUNTIME_SA → roles/secretmanager.secretAccessor (solo este secreto)"
+done
 
 step "Cuenta de despliegue del backend"
 ensure_sa "$BACKEND_DEPLOY_SA" "GitHub Actions: deploy backend"
@@ -167,6 +170,7 @@ Valores que ya usan los workflows:
   frontend provider: $POOL_NAME/providers/$FRONTEND_PROVIDER
            cuenta:   $FRONTEND_DEPLOY_SA
 
-Antes del primer deploy con pagos, carga el access token de Mercado Pago (el deploy falla sin él):
-  printf '%s' 'APP_USR-...' | gcloud secrets versions add $MP_SECRET --data-file=- --project $PROJECT_ID
+Antes del primer deploy con pagos, carga los valores de Mercado Pago (el deploy falla sin ellos):
+  printf '%s' 'APP_USR-...' | gcloud secrets versions add mp-access-token --data-file=- --project $PROJECT_ID
+  printf '%s' 'CLAVE...'    | gcloud secrets versions add mp-webhook-secret --data-file=- --project $PROJECT_ID
 EOF
