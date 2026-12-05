@@ -28,7 +28,9 @@ type Config struct {
 	MercadoPagoToken string
 	// PublicURL es la URL pública del sitio (Firebase Hosting). De ahí salen las URLs de
 	// regreso del checkout y la del webhook de Mercado Pago. Obligatoria con MercadoPagoToken.
-	PublicURL string
+	PublicURL       string
+	MetaAppSecret   string
+	MetaVerifyToken string
 }
 
 // LoadDotEnv reads KEY=VALUE pairs from a local .env file. Existing process
@@ -82,6 +84,8 @@ func Load() Config {
 		ImagesDir:         os.Getenv("IMAGES_DIR"),
 		MercadoPagoToken:  os.Getenv("MP_ACCESS_TOKEN"),
 		PublicURL:         os.Getenv("PUBLIC_URL"),
+		MetaAppSecret:     os.Getenv("META_APP_SECRET"),
+		MetaVerifyToken:   os.Getenv("META_VERIFY_TOKEN"),
 	}
 }
 

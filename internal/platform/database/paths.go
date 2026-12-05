@@ -38,3 +38,8 @@ func Orders(db *firestore.Client, merchantID string) *firestore.CollectionRef {
 func Invitations(db *firestore.Client) *firestore.CollectionRef {
 	return db.Collection("invitations")
 }
+
+// MetaMessages guarda los mensajes entrantes de Facebook Page en la V1.
+func MetaMessages(db *firestore.Client) *firestore.CollectionRef {
+	return db.Collection("meta_messages")
+}

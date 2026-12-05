@@ -17,6 +17,7 @@ import (
 	"basket-bliss-backend/internal/customers"
 	"basket-bliss-backend/internal/invitations"
 	"basket-bliss-backend/internal/merchants"
+	meta_messages "basket-bliss-backend/internal/meta_messages"
 	"basket-bliss-backend/internal/orders"
 	"basket-bliss-backend/internal/platform/authn"
 	"basket-bliss-backend/internal/platform/bucket"
@@ -99,6 +100,11 @@ func run() error {
 	invitationSvc := invitations.NewService(invitations.NewRepository(db), roles)
 	orderSvc := orders.NewService(orders.NewRepository(db), payments)
 	orderHandler := orders.NewHandler(orderSvc)
+	metaMessagesHandler := meta_messages.NewHandler(
+		meta_messages.NewRepository(db),
+		cfg.MetaAppSecret,
+		cfg.MetaVerifyToken,
+	)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +113,9 @@ func run() error {
 	// Avisos de pago de Mercado Pago: sin token de Firebase, así que van fuera de authn.Require.
 	// El handler no le cree al aviso; consulta el pago en Mercado Pago (ver orders.PaymentWebhook).
 	mux.HandleFunc("POST "+mercadopago.WebhookPath, orderHandler.PaymentWebhook)
+	// Webhook de Meta: no usa Firebase Auth; valida el challenge y X-Hub-Signature-256.
+	mux.HandleFunc("GET /api/webhooks/meta", metaMessagesHandler.Verify)
+	mux.HandleFunc("POST /api/webhooks/meta", metaMessagesHandler.Receive)
 	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/docs/", http.StatusMovedPermanently)
 	})
