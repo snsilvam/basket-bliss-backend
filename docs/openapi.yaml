@@ -326,6 +326,16 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      tags: [Anchetas]
+      summary: Eliminar una ancheta
+      operationId: deleteAncheta
+      description: Elimina la ancheta y las fotos registradas en Cloud Storage.
+      responses:
+        '204': { description: Ancheta eliminada. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/merchants/{merchantId}/anchetas/{anchetaId}/images:
     parameters:
       - $ref: '#/components/parameters/MerchantId'
