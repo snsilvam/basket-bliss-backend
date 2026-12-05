@@ -3,6 +3,7 @@ package products
 import (
 	"net/http"
 
+	"basket-bliss-backend/internal/platform/apperr"
 	"basket-bliss-backend/internal/platform/web"
 )
 
@@ -17,6 +18,20 @@ func NewHandler(svc *Service) *Handler {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/merchants/{merchantId}/products", h.create)
 	mux.HandleFunc("GET /api/merchants/{merchantId}/products", h.list)
+	mux.HandleFunc("DELETE /api/merchants/{merchantId}/products/{productId}", h.delete)
+}
+
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	productID := r.PathValue("productId")
+	if !web.ValidID(productID) {
+		web.Error(w, r, apperr.Invalid("ID de producto inválido"))
+		return
+	}
+	if err := h.svc.Delete(r.Context(), r.PathValue("merchantId"), productID); err != nil {
+		web.Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {

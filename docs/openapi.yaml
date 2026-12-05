@@ -225,6 +225,26 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Product' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /api/merchants/{merchantId}/products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - name: productId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    delete:
+      tags: [Products]
+      summary: Eliminar un producto
+      operationId: deleteProduct
+      description: >-
+        No permite eliminar productos que pertenezcan a anchetas publicadas. Las anchetas en
+        borrador no bloquean la eliminación.
+      responses:
+        '204': { description: Producto eliminado. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/merchants/{merchantId}/anchetas:
     parameters:
       - $ref: '#/components/parameters/MerchantId'
@@ -286,15 +306,17 @@ paths:
       - $ref: '#/components/parameters/AnchetaId'
     patch:
       tags: [Anchetas]
-      summary: Cambiar las ocasiones de una ancheta
+      summary: Cambiar las ocasiones o el estado de una ancheta
       operationId: updateAncheta
-      description: Solo el merchant dueño. Reemplaza la lista de ocasiones (vacía las quita todas).
+      description: >-
+        Solo el merchant dueño. Reemplaza la lista de ocasiones (vacía las quita todas) o cambia
+        el estado entre published y draft. Se puede enviar uno o los dos; sin ninguno, 400.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateAncheta' }
-            example: { occasions: [cumpleanos, agradecimiento] }
+            example: { status: draft }
       responses:
         '200':
           description: Ancheta actualizada, con disponibilidad, vendidas y fotos.
@@ -732,13 +754,17 @@ components:
         occasions:
           type: array
           items: { $ref: '#/components/schemas/Occasion' }
+        status:
+          type: string
+          enum: [published, draft]
+          default: published
     UpdateAncheta:
       type: object
-      required: [occasions]
       properties:
         occasions:
           type: array
           items: { $ref: '#/components/schemas/Occasion' }
+        status: { type: string, enum: [published, draft] }
     Occasion:
       type: string
       enum: [cumpleanos, amor-amistad, dia-madre, dia-padre, navidad, aniversario, agradecimiento]
@@ -757,6 +783,10 @@ components:
         name: { type: string }
         description: { type: string }
         price: { type: integer, format: int64, description: Precio en pesos enteros. }
+        status:
+          type: string
+          enum: [published, draft, '']
+          description: Las anchetas creadas antes de existir el estado llegan con '' y cuentan como publicadas.
         items:
           type: array
           items: { $ref: '#/components/schemas/AnchetaItem' }
