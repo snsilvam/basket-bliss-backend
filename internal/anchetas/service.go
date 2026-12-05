@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"cloud.google.com/go/firestore"
+
 	"basket-bliss-backend/internal/platform/apperr"
 	"basket-bliss-backend/internal/products"
 )
@@ -48,6 +50,13 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 	if err != nil {
 		return Ancheta{}, err
 	}
+	status := in.Status
+	if status == "" {
+		status = StatusPublished
+	}
+	if !validStatus(status) {
+		return Ancheta{}, apperr.Invalid("estado inválido; usa published o draft")
+	}
 
 	stock, names, err := s.stockByProduct(ctx, merchantID)
 	if err != nil {
@@ -75,6 +84,7 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 		Name:        name,
 		Description: strings.TrimSpace(in.Description),
 		Price:       in.Price,
+		Status:      status,
 		Items:       items,
 		Occasions:   occasions,
 		CreatedAt:   time.Now().UTC(),
@@ -87,16 +97,26 @@ func (s *Service) Create(ctx context.Context, merchantID string, in CreateInput)
 	return a, nil
 }
 
-// Update cambia las ocasiones de una ancheta ya registrada y la devuelve como la lista.
+// Update cambia las ocasiones y/o el estado de una ancheta ya registrada y la devuelve como la lista.
 func (s *Service) Update(ctx context.Context, merchantID, anchetaID string, in UpdateInput) (Ancheta, error) {
-	if in.Occasions == nil {
-		return Ancheta{}, apperr.Invalid("no hay nada que cambiar: envía occasions")
+	var updates []firestore.Update
+	if in.Occasions != nil {
+		occasions, err := normalizeOccasions(*in.Occasions)
+		if err != nil {
+			return Ancheta{}, err
+		}
+		updates = append(updates, firestore.Update{Path: "occasions", Value: occasions})
 	}
-	occasions, err := normalizeOccasions(*in.Occasions)
-	if err != nil {
-		return Ancheta{}, err
+	if in.Status != nil {
+		if !validStatus(*in.Status) {
+			return Ancheta{}, apperr.Invalid("estado inválido; usa published o draft")
+		}
+		updates = append(updates, firestore.Update{Path: "status", Value: *in.Status})
 	}
-	if err := s.repo.SetOccasions(ctx, merchantID, anchetaID, occasions); err != nil {
+	if len(updates) == 0 {
+		return Ancheta{}, apperr.Invalid("no hay nada que cambiar: envía occasions o status")
+	}
+	if err := s.repo.Update(ctx, merchantID, anchetaID, updates); err != nil {
 		return Ancheta{}, err
 	}
 	a, err := s.repo.Get(ctx, merchantID, anchetaID)
@@ -206,4 +226,8 @@ func available(items []Item, stock map[string]int) int {
 		return 0
 	}
 	return n
+}
+
+func validStatus(status string) bool {
+	return status == StatusPublished || status == StatusDraft
 }

@@ -54,6 +54,9 @@ func (r *Repository) Purchase(ctx context.Context, merchantID, customerID string
 		if err := snap.DataTo(&a); err != nil {
 			return err
 		}
+		if a.Status == anchetas.StatusDraft {
+			return apperr.Conflict("la ancheta no está publicada y no se puede comprar")
+		}
 
 		refs := make([]*firestore.DocumentRef, len(a.Items))
 		for i, it := range a.Items {

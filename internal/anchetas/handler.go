@@ -47,7 +47,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	web.JSON(w, http.StatusOK, list)
 }
 
-// update cambia las ocasiones de una ancheta (JSON: {"occasions": [...]}).
+// update cambia las ocasiones y/o el estado de una ancheta
+// (JSON: {"occasions": [...], "status": "published|draft"}).
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	anchetaID := r.PathValue("anchetaId")
 	if !web.ValidID(anchetaID) {
